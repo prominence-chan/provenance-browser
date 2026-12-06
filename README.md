@@ -80,7 +80,7 @@ every run. Pass/fail is decided by what the page actually recorded, not by the a
 
 The hard suite chains several awkward things per task, with fresh random answers every run. The task fixtures are
 kept private so they can't be trained or tuned against; the harness and every result are in [bench/](bench/).
-Provenance Browser columns: 0.3.0 → this version.
+Provenance Browser columns: 0.3.0 → 0.3.1.
 
 | task | category | Provenance Browser | Claude in Chrome |
 |---|---|---|---|
