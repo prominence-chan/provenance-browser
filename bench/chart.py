@@ -11,8 +11,8 @@ OUT = os.path.join(os.path.dirname(HERE), "assets", "benchmarks.svg")
 PB, CIC = "#f07a1a", "#8a94a6"
 
 FIXED = [  # (suite, label, {cfg: (passed, runs, avg tokens, avg calls, avg secs)})
-    ("Public sites", "5 tasks · 15 runs", {"pb": (15, 15, 101144, 3.1, 20), "cic": (15, 15, 368917, 13.2, 39)}),
-    ("Capability gate", "11 tasks · 33 runs", {"pb": (33, 33, 136024, 4.6, 20), "cic": (33, 33, 355687, 13.8, 46)}),
+    ("Public sites", "15 tasks", {"pb": (15, 15, 101144, 3.1, 20), "cic": (15, 15, 368917, 13.2, 39)}),
+    ("Capability gate", "33 tasks", {"pb": (33, 33, 136024, 4.6, 20), "cic": (33, 33, 355687, 13.8, 46)}),
 ]
 
 
@@ -29,7 +29,7 @@ def measured(suite, title, tags=None):
                       sum(r["tool_calls"] for r in rs) / n, sum(r["secs"] for r in rs) / n)
     ntasks = len({r["task"] for r in recs})
     nruns = max(v[1] for v in out.values()) if out else 0  # runs per tool
-    return (title, f"{ntasks} tasks · {nruns} runs", out) if len(out) == 2 else None
+    return (title, f"{nruns} tasks", out) if len(out) == 2 else None
 
 
 def icon_tag(x, y, size):
