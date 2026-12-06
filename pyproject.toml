@@ -23,6 +23,10 @@ dependencies = []
 own = ["playwright>=1.40"]          # the private browser target (`playwright install chromium` once)
 dev = ["playwright>=1.40", "pyflakes", "Pillow"]
 
+[project.urls]
+Homepage = "https://github.com/prominence-chan/provenance-browser"
+Repository = "https://github.com/prominence-chan/provenance-browser"
+
 [project.scripts]
 provenance-browser = "provenance_browser.cli:entry"
 
