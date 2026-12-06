@@ -27,7 +27,6 @@ def measured(suite, title, tags=None):
             n = len(rs)
             out[c] = (sum(r["ok"] for r in rs), n, sum(r["tokens"] for r in rs) / n,
                       sum(r["tool_calls"] for r in rs) / n, sum(r["secs"] for r in rs) / n)
-    ntasks = len({r["task"] for r in recs})
     nruns = max(v[1] for v in out.values()) if out else 0  # runs per tool
     return (title, f"{nruns} tasks", out) if len(out) == 2 else None
 
