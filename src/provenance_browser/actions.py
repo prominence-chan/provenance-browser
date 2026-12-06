@@ -684,7 +684,7 @@ class Target(VisionMixin):
         scroller), then waits only until the DOM has settled; a page that doesn't react gets a short, learned wait."""
         main = self.main_key(pid)
         end, n, stuck, lag, height = time.time() + float(opts.get("timeout") or 90), 0, 0, None, None
-        multi = len(self.frames_call(pid, "exists", {"text": text})) > 1
+        multi, last = len(self.frames_call(pid, "exists", {"text": text})) > 1, {}
         while time.time() < end:
             hit = (any(r is True for _, _, _, r in self.frames_call(pid, "exists", {"text": text})) if multi or not n
                    else last.get("found"))
