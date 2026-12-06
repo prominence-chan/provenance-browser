@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="340" viewBox="0 0 900 340" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
-<rect x="0.5" y="0.5" width="899" height="339" rx="12" fill="#ffffff" stroke="#e3e6eb"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="418" viewBox="0 0 900 418" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<rect x="0.5" y="0.5" width="899" height="417" rx="12" fill="#ffffff" stroke="#e3e6eb"/>
 <text x="28" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome</text>
 <text x="28" y="60" font-size="12.5" fill="#6b7280">Same model (Claude Opus 5.5), same tasks, averages per task run. Labels: pass rate.</text>
 <rect x="610" y="27" width="12" height="12" rx="2" fill="#f07a1a"/>
@@ -10,7 +10,7 @@
 <text x="610" y="84" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">TOOL CALLS PER TASK</text>
 <line x1="28" y1="92" x2="872" y2="92" stroke="#eef0f3"/>
 <text x="28" y="122" font-size="14" font-weight="600" fill="#1d2330">Public sites</text>
-<text x="28" y="141" font-size="12" fill="#6b7280">5 tasks</text>
+<text x="28" y="141" font-size="12" fill="#6b7280">15 tasks</text>
 <rect x="200" y="106" width="53.8" height="20" rx="4" fill="#f07a1a"/>
 <text x="261.8" y="120.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">101k</tspan><tspan fill="#6b7280"> · 15/15</tspan></text>
 <rect x="610" y="106" width="19.8" height="20" rx="4" fill="#f07a1a"/>
@@ -22,7 +22,7 @@
 <text x="872" y="136" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">3.6×</text>
 <line x1="28" y1="170" x2="872" y2="170" stroke="#eef0f3"/>
 <text x="28" y="200" font-size="14" font-weight="600" fill="#1d2330">Capability gate</text>
-<text x="28" y="219" font-size="12" fill="#6b7280">11 tasks</text>
+<text x="28" y="219" font-size="12" fill="#6b7280">33 tasks</text>
 <rect x="200" y="184" width="72.4" height="20" rx="4" fill="#f07a1a"/>
 <text x="280.4" y="198.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">136k</tspan><tspan fill="#6b7280"> · 33/33</tspan></text>
 <rect x="610" y="184" width="29.4" height="20" rx="4" fill="#f07a1a"/>
@@ -34,7 +34,7 @@
 <text x="872" y="214" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">2.6×</text>
 <line x1="28" y1="248" x2="872" y2="248" stroke="#eef0f3"/>
 <text x="28" y="278" font-size="14" font-weight="600" fill="#1d2330">Hard multi-step</text>
-<text x="28" y="297" font-size="12" fill="#6b7280">7 tasks</text>
+<text x="28" y="297" font-size="12" fill="#6b7280">21 tasks</text>
 <rect x="200" y="262" width="116.8" height="20" rx="4" fill="#f07a1a"/>
 <text x="324.8" y="276.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">220k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
 <rect x="610" y="262" width="50.5" height="20" rx="4" fill="#f07a1a"/>
@@ -44,5 +44,17 @@
 <rect x="610" y="288" width="130.4" height="20" rx="4" fill="#8a94a6"/>
 <text x="748.4" y="302.5" font-size="12.5" font-weight="600" fill="#1d2330">20.4</text>
 <text x="872" y="292" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">2.6×</text>
+<line x1="28" y1="326" x2="872" y2="326" stroke="#eef0f3"/>
+<text x="28" y="356" font-size="14" font-weight="600" fill="#1d2330">Image-heavy</text>
+<text x="28" y="375" font-size="12" fill="#6b7280">21 tasks</text>
+<rect x="200" y="340" width="116.0" height="20" rx="4" fill="#f07a1a"/>
+<text x="324.0" y="354.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">218k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="610" y="340" width="50.8" height="20" rx="4" fill="#f07a1a"/>
+<text x="668.8" y="354.5" font-size="12.5" font-weight="600" fill="#1d2330">8.0</text>
+<rect x="200" y="366" width="209.1" height="20" rx="4" fill="#8a94a6"/>
+<text x="417.1" y="380.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">393k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="610" y="366" width="90.9" height="20" rx="4" fill="#8a94a6"/>
+<text x="708.9" y="380.5" font-size="12.5" font-weight="600" fill="#1d2330">14.2</text>
+<text x="872" y="370" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">1.8×</text>
 <text x="872" y="84" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em" text-anchor="end">FEWER TOKENS</text>
 </svg>

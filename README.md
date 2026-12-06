@@ -78,6 +78,7 @@ every run. Pass/fail is decided by what the page actually recorded, not by the a
 | Public sites (5 tasks) | 15 | 15/15 · 101k tok · 3.1 calls · 20 s | 15/15 · 369k tok · 13.2 calls · 39 s | **3.6×** |
 | Capability gate (11 tasks) | 33 | 33/33 · 136k tok · 4.6 calls · 20 s | 33/33 · 356k tok · 13.8 calls · 46 s | **2.6×** |
 | Hard multi-step (7 tasks) | 21 | 21/21 · 220k tok · 7.9 calls · 30 s | 21/21 · 574k tok · 20.4 calls · 69 s | **2.6×** |
+| Image-heavy (7 tasks) | 21 | 21/21 · 218k tok · 8.0 calls · 30 s | 21/21 · 393k tok · 14.2 calls · 50 s | **1.8×** |
 
 The hard suite chains several awkward things per task, with fresh random answers every run. The task fixtures are
 kept private so they can't be trained or tuned against; the harness and every result are in [bench/](bench/).
@@ -115,6 +116,23 @@ take 7 or 8 calls depending on whether the agent re-checks the page. `shadow` ga
 calls): the dropdown is one call now, but the other widgets still take most of the turns. In the first `iframe`
 round, one 0.3.0 run burned 1.46M tokens because `scroll` couldn't reach an element clipped inside a nested
 cross-origin frame. That round also had a fixture bug, so `iframe` was rerun for both tools. Every run is in [bench/results/hard_runs.jsonl](bench/results/hard_runs.jsonl).
+
+The image-heavy suite puts what matters in pixels only: images are rendered per run, served under random names with
+empty alt text, and nothing about their content is in the DOM. It shares `canvas` with the hard suite.
+
+| task | category | Provenance Browser | Claude in Chrome |
+|---|---|---|---|
+| icons | icon-only buttons | 171k · 6.0 calls | 302k · 13.3 calls |
+| chart | read values off a chart image | 218k · 8.0 | 438k · 15.0 |
+| shop | pick products by their photos | 202k · 7.3 | 285k · 11.0 |
+| match | visual matching | 178k · 6.0 | 438k · 12.3 |
+| receipt | read a photographed document | 163k · 5.7 | 322k · 13.0 |
+| gauge | read analog gauges | 297k · 12.0 | 513k · 19.0 |
+| canvas | canvas plus icon-only tools | 297k · 10.7 | 454k · 16.0 |
+
+Every image task passed 3/3 for both tools; average cost per task $0.21 vs $0.43.
+`gauge` is the weakest for Provenance Browser: its first-look crop is downscaled, so agents zoom into each dial (or download it and measure the needle) before
+answering. Every run is in [bench/results/image_runs.jsonl](bench/results/image_runs.jsonl).
 
 Provenance Browser ran headless on its own Chromium with [SKILL.md](SKILL.md) in the prompt; Claude in Chrome
 drove a real Chrome. Tokens include cache reads and writes across the whole session. The first two suites were
