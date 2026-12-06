@@ -46,9 +46,9 @@ def tasks():
         sys.exit(f"bench tasks not found in {TASK_DIR}: the task fixtures are private and not part of this repo. "
                  "Point PB_BENCH_TASKS at a directory containing hard_tasks.py and image_tasks.py.")
     sys.path.insert(0, TASK_DIR)
-    import hard_tasks
-    import image_tasks  # noqa: F401  registers the image suite
-    return hard_tasks
+    import importlib
+    importlib.import_module("image_tasks")  # registers the image suite into hard_tasks
+    return importlib.import_module("hard_tasks")
 
 
 def runs_file(suite):
