@@ -100,6 +100,34 @@ x.fillRect(0, 0, 100, 100); x.fillStyle = '#1f77b4'; x.fillRect(100, 0, 100, 100
 <iframe srcdoc="<div id=dd onclick=&quot;ls.hidden=false&quot;>Choose ▾</div><div id=ls hidden>
 <div onclick=&quot;dd.textContent=this.textContent&quot;>Too big</div><div onclick=&quot;dd.textContent=this.textContent&quot;>
 Too small</div></div><button>Go</button>" width=300 height=150></iframe>""",
+    # custom dropdowns: a shadow-DOM combobox that opens on click, a filterable input combobox (aria-controls);
+    # modals: an aria-modal dialog and a <dialog> opened with showModal()
+    "combo.html": """<!doctype html><meta charset="utf-8"><title>Combo</title><h1>Order</h1><x-pick></x-pick>
+<label for=ci>City</label><input id=ci role=combobox aria-controls=cl aria-expanded=false autocomplete=off>
+<ul id=cl role=listbox hidden></ul><p id=out>none</p>
+<button onclick="md.hidden=false">Delete</button><button>Background thing</button>
+<div id=md hidden><div role=dialog aria-modal=true aria-label="Really delete?"><p>This can't be undone.</p>
+<button onclick="out.textContent='deleted';md.hidden=true">Yes, delete</button><button onclick="md.hidden=true">Keep</button>
+</div></div><dialog id=dl><h2>Native box</h2><button onclick="dl.close()">Close box</button></dialog>
+<button onclick="dl.showModal()">Open box</button>
+<script>
+customElements.define('x-pick', class extends HTMLElement { connectedCallback() {
+  const r = this.attachShadow({mode: 'open'});
+  r.innerHTML = '<div class=f role=combobox tabindex=0 style="cursor:pointer;border:1px solid #888;width:200px">Pick a size</div>' +
+    '<div role=listbox hidden></div>';
+  const f = r.querySelector('.f'), lb = r.querySelector('[role=listbox]');
+  f.addEventListener('mousedown', () => { lb.hidden = !lb.hidden;
+    lb.innerHTML = lb.hidden ? '' : ['Small', 'Medium', 'Large', 'Extra Large'].map(x => `<div role=option>${x}</div>`).join(''); });
+  lb.onclick = e => { const o = e.target.closest('[role=option]'); if (!o) return; f.textContent = o.textContent;
+    lb.hidden = true; document.getElementById('out').textContent = 'size:' + o.textContent; };
+}});
+const CITIES = ['Paris, France', 'Paris, Texas', 'Portland, Oregon', 'Portland, Maine'];
+ci.oninput = () => setTimeout(() => { const q = ci.value.toLowerCase();
+  cl.innerHTML = CITIES.filter(c => c.toLowerCase().startsWith(q)).map(c => `<li role=option>${c}</li>`).join('');
+  cl.hidden = !q; }, 150);
+cl.onclick = e => { const o = e.target.closest('[role=option]'); if (!o) return; ci.value = o.textContent; cl.hidden = true;
+  out.textContent = 'city:' + o.textContent; };
+</script>""",
     "overlay.html": """<!doctype html><title>Overlay</title><button onclick="out.textContent='did it'">Do it</button>
 <div id=out>idle</div><div id=ov style="position:fixed;inset:0;background:#0007;display:flex;align-items:center;
 justify-content:center"><div style="background:#fff;padding:20px"><p>Cookies?</p>
@@ -195,6 +223,9 @@ class BrowserTool(unittest.TestCase):
         out = self.b("select", self.ref(snap, 'combobox "Color"'), "Green")
         self.assertIn("selected g", out)
         self.assertEqual(self.b("eval", "document.getElementById('color').value").strip(), "g")
+        page = self.b("text")
+        self.assertIn("Green ▾", page)  # a dropdown reads as its current choice, not its option list
+        self.assertNotIn("Red", page)
         self.b("click", "text=Click me")  # text= and css targets work too
         self.b("click", "#f button")
 
@@ -397,6 +428,8 @@ class BrowserTool(unittest.TestCase):
         self.assertRegex(self.b("click", dd), r"\+ e\d+ clickable \"Apple\"|Apple · ")
         self.b("click", "text=Pear")
         self.assertIn("fruit:Pear", self.b("text", "#log"))
+        self.assertIn('selected "Apple"', self.b("select", dd, "Apple"))  # plain-div dropdown: opens it, clicks
+        self.assertIn("fruit:Apple", self.b("text", "#log"))
         self.assertRegex(out, r"e\d+ button \(no name, in: Alpha row\)")  # unnamed icon button: its row's text
         self.assertRegex(out, r'e\d+ button "?trash \(icon\)')            # named from data-icon
         m = re.search(r"vision \(canvas 300x150 isn't in the text.*?\): (\S+\.jpg) \((\d+)x(\d+) jpeg", out)
@@ -464,13 +497,47 @@ class BrowserTool(unittest.TestCase):
         self.assertIn("scrolled 50%: 50% down", out)
         self.b("scroll", "top")
         out = self.b("scroll", "--until", "Person 1500", "--timeout", "90")
-        self.assertIn('until "Person 1500": found', out)
+        self.assertIn('until "Person 1500": found in "Person 1500 Grant"', out)  # the matching row
+        seen = json.loads(self.b("eval", "window.__seen = new Set(); new MutationObserver(() => sp.querySelectorAll("
+                                         "'div').forEach(d => __seen.add(d.textContent))).observe(sp, {childList: "
+                                         "true}); 0") or "0")
+        self.assertEqual(seen, 0)
+        out = self.b("scroll", "up", "--until", "Person  1300\nGrant", "--timeout", "90")  # whitespace-insensitive
+        self.assertIn("scrolled up", out)
+        self.assertIn('found in "Person 1300 Grant"', out)
+        rows = set(re.findall(r"Person (\d+)", self.b("eval", "[...__seen].join(',')")))
+        self.assertTrue({str(i) for i in range(1301, 1490)} <= rows, "skipped rows on the way up")
+
+    def test_26_custom_select_and_modal_scope(self):
+        out = self.b("open", self.base + "/combo.html")
+        size = self.ref(out, 'combobox "Pick a size"')
+        out = self.b("select", size, "Large")
+        self.assertIn('selected "Large"', out)  # exact match wins over "Extra Large"
+        self.assertIn("size:Large", self.b("text", "#out"))
+        err = self.b("select", size, "Huge", ok=False)
+        self.assertIn("no option matching", err)
+        self.assertIn("Extra Large", err)
+        self.assertNotIn("vision (", err)
+        out = self.b("select", "#ci", "Portland, Maine")  # filterable: types, waits for options, clicks
+        self.assertIn('selected "Portland, Maine"', out)
+        self.assertIn("city:Portland, Maine", self.b("text", "#out"))
+        out = self.b("click", "text=Delete")
+        self.assertIn('modal "Really delete?" is open', out)
+        snap = self.b("snapshot")
+        self.assertIn('button "Yes, delete"', snap)
+        self.assertNotIn("Background thing", snap)
+        self.assertIn("Background thing", self.b("snapshot", "--background"))
+        out = self.b("click", self.ref(snap, 'button "Keep"'))
+        self.assertNotIn("Background thing", out)  # the page behind wasn't gone, so it isn't re-listed
+        out = self.b("click", "text=Open box")
+        self.assertIn('modal "Native box" is open', out)
+        self.assertNotIn("Background thing", self.b("snapshot"))
 
     def test_25_text_in_frames_canvas_pixel_view(self):
         out = self.b("open", self.base + "/frames.html")
         self.assertIn("text: Order ORD-42 shipped", out)  # small page: its texts come along
         shot = re.search(r"shot#\d+", out)
-        self.b("click", "text=Choose")
+        self.assertIn('selected "Too big"', self.b("select", "text=Choose", "Too big"))  # a dropdown in a frame
         out = self.b("click", "text=Too small")  # a plain div in a frame, by its text
         self.assertIn('clicked text=Too small (clickable "Too small")', out)
         self.assertRegex(out, r'~ f\d+e\d+ clickable "Too small"')

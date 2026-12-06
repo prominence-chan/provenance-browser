@@ -430,10 +430,13 @@ class OwnTarget(Target):
         loc, desc = self.locate(pid, page, args[0])
         values = args[1:]
         before = page.url
+        if not loc.evaluate("e => e.tagName === 'SELECT'"):
+            info, desc = self.target_ref(pid, args[0])
+            return self.select_custom(pid, info, desc, values, opts)
         try:
             got = loc.select_option(label=values, timeout=3000)
         except Exception:
-            got = loc.select_option(values)
+            got = loc.select_option(values, timeout=3000)
         return self.after(pid, before, f"selected {', '.join(got)} in {desc}", opts)
 
     def cmd_scroll(self, args, opts):
@@ -441,7 +444,7 @@ class OwnTarget(Target):
         where = args[0] if args else "down"
         px = int(opts.get("px") or 0)
         if opts.get("until"):
-            what = self.scroll_until(pid, str(opts["until"]), opts)
+            what = self.scroll_until(pid, str(opts["until"]), opts, "up" if where == "up" else "down")
             return "\n".join([what] + self.update(pid))
         if where in ("down", "up", "top", "bottom") or PCT_RE.fullmatch(where):
             y, h = self.frame_call(pid, page.main_frame, "scroll", scroll_arg(where, px))

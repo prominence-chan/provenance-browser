@@ -250,6 +250,17 @@ class ChromeExtension(unittest.TestCase):
         out = self.b("batch", f"type {q} hello", f"click {send}")
         self.assertIn("sent:hello", out)
 
+    def test_11_custom_select_modal_scroll_list(self):
+        out = self.b("open", self.base + "/combo.html")
+        out = self.b("select", self.ref(out, 'combobox "Pick a size"'), "Medium")  # trusted mousedown opens it
+        self.assertIn('selected "Medium"', out)
+        self.assertIn("size:Medium", self.b("text", "#out"))
+        self.assertIn('modal "Really delete?" is open', self.b("click", "text=Delete"))
+        self.assertNotIn("Background thing", self.b("snapshot"))
+        self.b("open", self.base + "/virtual.html")
+        out = self.b("scroll", "--until", "Person 900", "--timeout", "90")
+        self.assertIn('until "Person 900": found', out)
+
 
 def ws_frame(obj):
     """A masked client->server websocket text frame."""

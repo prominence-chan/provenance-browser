@@ -2,7 +2,7 @@
 // every frame). Defines globalThis.__bpy once per document; both sides call __bpy[fn](arg). Refs live in the DOM
 // as data-bref="e12" (frame-local; the daemon prefixes subframe refs as f1e12).
 (() => {
-  const V = 9;
+  const V = 10;
   if (globalThis.__bpy && globalThis.__bpy.v === V) return;
   const B = {v: V};
   const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],'
@@ -200,11 +200,11 @@
     try {
       if (a.css) el = deepOne(a.css);
       else {
-        const q = a.text.toLowerCase();
+        const q = txt(a.text).toLowerCase();
         let best = null, bestLen = 1e9;
         for (const c of deepAll('a,button,label,summary,input,select,textarea,[role],h1,h2,h3,h4,h5,h6,'
                                 + 'li,td,th,p,span,div,b,strong,em')) {
-          const t = (c.innerText || c.value || '').toLowerCase();
+          const t = txt(c.innerText || c.value || '').toLowerCase();
           if (!t.includes(q) || !visible(c)) continue;
           const score = t.length - (c.matches(SEL) ? 1e6 : 0);
           if (score < bestLen) { best = c; bestLen = score; }
@@ -216,7 +216,41 @@
     if (!el) return null;
     let ref = el.getAttribute('data-bref');
     if (!ref || !/^e\d+$/.test(ref)) { ref = 'e' + (next++); el.setAttribute('data-bref', ref); }
-    return {ref, doc: B.doc, role: roleOf(el), name: nameOf(el), score};
+    let row = a.text ? txt(el.innerText || '') : '';  // the match's row / line, for `scroll --until`
+    for (let p = parentOf(el), d = 0; row && p && p !== document.body && d < 3; p = parentOf(p), d++) {
+      const t = txt(p.innerText || ''); if (t.length > 150) break; row = t;
+    }
+    return {ref, doc: B.doc, role: roleOf(el), name: nameOf(el), score, text: row.slice(0, 150)};
+  };
+
+  const within = (a, b) => { for (let n = b; n; n = parentOf(n)) if (n === a) return true; return false; };
+  // The open modal dialog on top, if any: <dialog> opened with showModal(), aria-modal=true, or a role=dialog whose
+  // backdrop covers the rest of the viewport. Snapshots then list only its contents (the page behind it is inert).
+  const modalOf = () => {
+    const cands = deepAll('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]')
+      .filter(d => !isUI(d) && visible(d));
+    for (const d of cands.reverse()) {
+      const r = d.getBoundingClientRect();
+      if (r.width < 40 || r.height < 30 || r.bottom <= 0 || r.top >= innerHeight) continue;
+      let modal = d.getAttribute('aria-modal') === 'true';
+      try { modal = modal || d.matches(':modal'); } catch (e) {}
+      if (!modal) {  // a backdrop: a viewport-sized fixed layer is what you hit outside the dialog
+        const pts = [[3, 3], [innerWidth - 3, 3], [3, innerHeight - 3], [innerWidth - 3, innerHeight - 3]]
+          .filter(([x, y]) => x < r.left || x > r.right || y < r.top || y > r.bottom);
+        modal = pts.length > 0 && pts.every(([x, y]) => {
+          for (let t = deepFromPoint(x, y), i = 0; t && t.nodeType === 1 && i < 4; t = parentOf(t), i++) {
+            const tr = t.getBoundingClientRect(), pos = getComputedStyle(t).position;
+            if ((pos === 'fixed' || pos === 'absolute') && tr.width >= innerWidth * 0.9 && tr.height >= innerHeight * 0.9)
+              return true;
+          }
+          return false;
+        });
+      }
+      if (!modal) continue;
+      const c = deepFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 24));
+      if (c && within(d, c)) return d;
+    }
+    return null;
   };
 
   // Interactive elements + h1-h3, in DOM order. inView = intersects the viewport grown by `margin` px.
@@ -225,9 +259,10 @@
     const vw = innerWidth, vh = innerHeight;
     const out = [], seen = new Set(), used = new Set(), els = [];
     const roots = shadowRoots();
+    const modal = a && a.background ? null : modalOf();
     let probed = 0;
     for (const el of deepAll(SEL + ',' + CAND, roots)) {
-      if (isUI(el)) continue;
+      if (isUI(el) || modal && !within(modal, el)) continue;
       let cur = '';
       if (!el.matches(SEL)) {  // a plain element: keep it only if it looks clickable (outermost cursor: pointer)
         cur = probed++ > 4000 ? '' : getComputedStyle(el).cursor;
@@ -302,15 +337,17 @@
       if (c) { it.ctx = c; nctx++; }
     }
     return {items: out, title: document.title, url: location.href, vw, vh, dpr: devicePixelRatio || 1, doc: B.doc,
-            visuals: window === window.top ? B.visuals() : [], texts: B.viewText(),
+            visuals: window === window.top ? B.visuals() : [], texts: B.viewText(modal),
+            modal: modal ? (txt(modal.getAttribute('aria-label') || '') || txt((modal.querySelector(
+              'h1,h2,h3,h4,h5,h6,[role=heading],legend,b,strong') || {}).innerText || '') || 'dialog').slice(0, 60) : null,
             scroll: [Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - vh)]};
   };
 
   // Short visible text blocks in the viewport that aren't link/button labels (for "what changed" after actions).
-  B.viewText = () => {
+  B.viewText = (modal) => {
     const vw = innerWidth, vh = innerHeight, per = new Map();
     if (!document.body) return [];
-    const roots = [document.body, ...shadowRoots()];
+    const roots = modal ? [modal, ...shadowRoots(modal)] : [document.body, ...shadowRoots()];
     let n, k = 0, w = null;
     const nextText = () => {
       while (true) {
@@ -359,6 +396,12 @@
     const hosts = [...r.querySelectorAll('*')].filter(sroot);  // innerText skips shadow DOM: add it
     for (const h of hosts.slice(0, 50)) { const st = shadowText(sroot(h)); if (st) t += '\n' + st; }
     t = t.replace(/[ \t ]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+    // a dropdown reads as its current choice ("Lakeshore — ETA 2 days ▾"), not as its whole option list
+    for (const sel of [...r.querySelectorAll('select')].slice(0, 50)) {
+      if (sel.multiple || sel.options.length < 2) continue;
+      const full = (sel.innerText || '').replace(/[ \t ]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+      if (full && t.includes(full)) t = t.replace(full, txt((sel.options[sel.selectedIndex] || {}).text || '') + ' ▾');
+    }
     // mark headings markdown-style ("## Bug fixes") so the structure survives flattening
     const heads = new Map();
     for (const h of [...r.querySelectorAll('h1,h2,h3,h4,h5,h6')].slice(0, 300)) {
@@ -375,6 +418,10 @@
   B.busy = () => {
     for (const el of document.querySelectorAll('[aria-busy=true],[role=progressbar],progress'))
       if (!isUI(el) && visible(el)) return 'busy: ' + el.tagName.toLowerCase();
+    for (const el of document.querySelectorAll('select')) {  // "Loading warehouses…" as a dropdown's only choice
+      const o = el.options[el.selectedIndex], s = o ? txt(o.text) : '';
+      if (s.length >= 4 && s.length <= 45 && BUSY.test(s) && visible(el)) return s;
+    }
     if (!document.body) return '';
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let n, k = 0;
@@ -554,43 +601,150 @@
     return {selected: got};
   };
 
+  // A custom dropdown (ARIA combobox / listbox, or a button that opens one): its visible options, and the one whose
+  // text matches `text` (exact, else the only one containing it) scrolled into view with a ref and a click point.
+  // visible elements whose whole text is `q` (innermost ones), other than the trigger and what holds it
+  const textHits = (el, q) => {
+    const hits = [];
+    for (const c of deepAll('div,li,span,a,button,p,td,label,dd,[role]')) {
+      if (c === el || within(c, el) || within(el, c) || isUI(c) || txt(c.innerText || '').toLowerCase() !== q) continue;
+      if (visible(c)) hits.push(c);
+    }
+    return hits.filter(c => !hits.some(d => d !== c && within(c, d)));
+  };
+  B.comboOption = (a) => {
+    const el = get(a.ref); if (!el) return null;
+    if (a.mark) B.preHits = new Set(textHits(el, txt(a.text).toLowerCase()));
+    const roots = [];
+    for (const id of ((el.getAttribute('aria-controls') || '') + ' ' + (el.getAttribute('aria-owns') || '')).split(/\s+/)) {
+      if (!id) continue;
+      const lb = (el.getRootNode().getElementById && el.getRootNode().getElementById(id)) || document.getElementById(id);
+      if (lb) roots.push(lb);
+    }
+    if (el.getAttribute('role') === 'listbox') roots.push(el);
+    let opts = [];
+    const look = (root) => [...root.querySelectorAll('[role=option]')].filter(o => visible(o) && !isUI(o));
+    for (const r of roots) opts.push(...look(r));
+    for (let r = el.getRootNode(); !opts.length && r; r = r.host ? r.host.getRootNode() : null) opts = look(r);
+    if (!opts.length) opts = deepAll('[role=option]').filter(o => visible(o) && !isUI(o));
+    const input = ['INPUT', 'TEXTAREA'].includes(el.tagName) || el.isContentEditable;
+    if (!opts.length && !a.mark) {  // a plain-div dropdown: the item with that exact text that opening it revealed
+      const er = el.getBoundingClientRect(), pre = B.preHits || new Set();
+      const d = c => { const r = c.getBoundingClientRect(); return Math.hypot(r.left - er.left, r.top - er.bottom); };
+      opts = textHits(el, txt(a.text).toLowerCase()).filter(c => !pre.has(c)).sort((x, y) => d(x) - d(y)).slice(0, 1);
+    }
+    if (!opts.length) return {open: false, input, expanded: el.getAttribute('aria-expanded') === 'true'};
+    const name = o => txt(o.innerText || o.textContent || o.getAttribute('aria-label') || '');
+    const q = txt(a.text).toLowerCase();
+    let hit = opts.filter(o => name(o).toLowerCase() === q);
+    if (!hit.length) hit = opts.filter(o => name(o).toLowerCase().includes(q));
+    if (!hit.length) hit = opts.filter(o => (o.getAttribute('data-value') || o.getAttribute('value') || '').toLowerCase() === q);
+    const names = opts.slice(0, 15).map(o => name(o).slice(0, 40));
+    if (hit.length !== 1) return {open: true, input, options: names, more: Math.max(0, opts.length - 15),
+                                  ambiguous: hit.length > 1 ? hit.slice(0, 6).map(o => name(o).slice(0, 40)) : null};
+    const o = hit[0];
+    o.scrollIntoView({block: 'nearest', behavior: 'instant'});
+    let ref = o.getAttribute('data-bref');
+    if (!ref || !/^e\d+$/.test(ref)) { ref = 'e' + (next++); o.setAttribute('data-bref', ref); }
+    return {open: true, input, ref, text: name(o), disabled: o.getAttribute('aria-disabled') === 'true'};
+  };
+  // what a combobox shows now (its value, text or the selected option), to confirm a pick
+  B.comboValue = (ref) => {
+    const el = get(ref); if (!el) return null;
+    return txt(el.value || el.innerText || el.textContent || '').slice(0, 80);
+  };
+
   B.exists = (a) => {
     try {
       if (a.css) { const el = deepOne(a.css); return !!el && visible(el); }
-      const q = a.text.toLowerCase();
+      // whitespace-insensitive: "Vik Okafor Support" matches a row whose name and team are separate cells
+      const q = txt(a.text).toLowerCase(), has = t => txt(t).toLowerCase().includes(q);
       if (!document.body) return false;
-      if (document.body.innerText.toLowerCase().includes(q)) return true;
-      return shadowRoots().some(s => shadowText(s).toLowerCase().includes(q));
+      if (has(document.body.innerText)) return true;
+      return shadowRoots().some(s => has(shadowText(s)));
     } catch (e) { return {error: String(e)}; }
   };
+
+  // the page's scroller, or the biggest scrollable container in view when the page itself doesn't scroll (virtual lists)
+  const scrollBox = () => {
+    if (document.documentElement.scrollHeight - innerHeight >= 40) return null;
+    let box = null, area = 0;
+    for (const el of deepAll('main,[role=main],[role=grid],[role=list],[role=listbox],div,section,ul,ol,table,tbody')) {
+      if (el.scrollHeight - el.clientHeight < 40) continue;
+      const s = getComputedStyle(el).overflowY;
+      if (s !== 'auto' && s !== 'scroll') continue;
+      const r = el.getBoundingClientRect(), ar = r.width * r.height;
+      if (r.bottom > 0 && r.top < innerHeight && ar > area) { box = el; area = ar; }
+    }
+    return box;
+  };
+  const scrollPos = box => box ? [Math.round(box.scrollTop), Math.max(0, box.scrollHeight - box.clientHeight)]
+    : [Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - innerHeight)];
 
   B.scroll = (a) => {
     if (a.ref) { const el = get(a.ref); if (!el) return null; el.scrollIntoView({block: 'center', behavior: 'instant'}); }
     else {
-      // the page, or the biggest scrollable container in view when the page itself doesn't scroll (virtual lists)
-      const pageMax = document.documentElement.scrollHeight - innerHeight;
-      let box = null;
-      if (pageMax < 40) {
-        let area = 0;
-        for (const el of deepAll('main,[role=main],[role=grid],[role=list],[role=listbox],div,section,ul,ol,table,tbody')) {
-          if (el.scrollHeight - el.clientHeight < 40) continue;
-          const s = getComputedStyle(el).overflowY;
-          if (s !== 'auto' && s !== 'scroll') continue;
-          const r = el.getBoundingClientRect(), ar = r.width * r.height;
-          if (r.bottom > 0 && r.top < innerHeight && ar > area) { box = el; area = ar; }
-        }
-      }
+      const box = scrollBox();
       const h = box ? box.clientHeight : innerHeight;
-      const max = box ? box.scrollHeight - box.clientHeight : pageMax;
+      const max = scrollPos(box)[1];
       if (a.frac != null) { const y = Math.round(max * Math.min(1, Math.max(0, a.frac)));
                             box ? box.scrollTo(0, y) : scrollTo(scrollX, y); }
       else if (a.where === 'top') box ? box.scrollTo(0, 0) : scrollTo(0, 0);
       else if (a.where === 'bottom') box ? box.scrollTo(0, box.scrollHeight) : scrollTo(0, document.documentElement.scrollHeight);
       else { const dy = (a.px || Math.round(h * 0.85)) * (a.where === 'up' ? -1 : 1);
              box ? box.scrollBy(0, dy) : scrollBy(0, dy); }
-      if (box) return [Math.round(box.scrollTop), Math.max(0, max)];
+      return scrollPos(box);
     }
-    return [Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - innerHeight)];
+    return scrollPos(null);
+  };
+
+  // How far below the scroller's top the rendered text runs without a gap (px). A virtual list renders a few rows past
+  // the visible ones; everything rendered has already been searched, so the next step can start where it ends.
+  const textReach = (box, up) => {  // up: how far above the scroller's bottom, instead
+    const root = box || document.body;
+    if (!root) return 0;
+    const br = box ? box.getBoundingClientRect() : {top: 0, bottom: innerHeight};
+    const spans = [], w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), rg = document.createRange();
+    let n, k = 0;
+    while ((n = w.nextNode()) && k++ < 3000) {
+      if (!n.nodeValue.trim() || !n.parentElement || isUI(n.parentElement)) continue;
+      rg.selectNodeContents(n);
+      const r = rg.getBoundingClientRect();
+      if (!r.height) continue;
+      if (up ? r.top < br.bottom : r.bottom > br.top)
+        spans.push(up ? [br.bottom - r.bottom, br.bottom - r.top] : [r.top - br.top, r.bottom - br.top]);
+    }
+    spans.sort((x, y) => x[0] - y[0]);
+    let reach = 0, gap = 0;
+    for (const [t, b] of spans) {
+      if (t > reach + Math.max(60, gap)) break;  // a gap: unrendered rows (or a footer far below) start here
+      gap = Math.max(gap, 2 * (b - t));
+      reach = Math.max(reach, b);
+    }
+    return reach;
+  };
+
+  // One step of `scroll --until`: scroll down (past what's already rendered when that's further than 85% of a screen),
+  // then wait for the page to react: as soon as the DOM goes quiet after changing, or `wait` ms if nothing changes.
+  B.scrollStep = async (a) => {
+    const box = scrollBox(), h = box ? box.clientHeight : innerHeight;
+    const up = a.dir === 'up', reach = textReach(box, up) - 40;
+    const dy = Math.round(Math.max(h * 0.85, Math.min(reach, h * 3))) * (up ? -1 : 1);
+    let first = 0, last = 0;
+    const mo = new MutationObserver(() => { last = performance.now(); if (!first) first = last; });
+    mo.observe(box || document.documentElement, {childList: true, subtree: true, characterData: true});
+    const y0 = scrollPos(box)[0];
+    box ? box.scrollBy(0, dy) : scrollBy(0, dy);
+    const t0 = performance.now(), wait = a.wait || 400, quiet = a.quiet || 40;
+    await new Promise(res => { const tick = () => { const now = performance.now();
+      if (first ? now - last >= quiet || now - t0 > 3000 : now - t0 >= wait) return res(); setTimeout(tick, 15); };
+      setTimeout(tick, 15); });
+    mo.disconnect();
+    const end = performance.now() + (a.busy || 4000);
+    while (B.busy() && performance.now() < end) await new Promise(r => setTimeout(r, 100));
+    const [y, max] = scrollPos(box);
+    return {y, max, moved: y !== y0, lag: first ? Math.round(first - t0) : null, dy,
+            found: a.text ? B.exists({text: a.text}) === true : false};
   };
 
   // Set-of-marks: draw each in-view ref's box + label on top of the page (removed by marks({off: true})).

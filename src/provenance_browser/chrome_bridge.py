@@ -391,6 +391,8 @@ class ChromeTarget(Target):
         r = self.frame_call(pid, info["fkey"], "select", {"ref": info["local"], "values": args[1:]})
         if not r:
             raise UserError(f"{desc} is gone: run `snapshot` again")
+        if r.get("error") == "not a <select>":
+            return self.select_custom(pid, info, desc, args[1:], opts)
         if r.get("error"):
             raise UserError(f"{desc}: {r['error']}")
         return self.after(pid, self.urls.get(pid, ""), f"selected {', '.join(r['selected'])} in {desc}", opts)
@@ -399,7 +401,7 @@ class ChromeTarget(Target):
         pid = self.pid_for(opts)
         where = args[0] if args else "down"
         if opts.get("until"):
-            what = self.scroll_until(pid, str(opts["until"]), opts)
+            what = self.scroll_until(pid, str(opts["until"]), opts, "up" if where == "up" else "down")
             return "\n".join([what] + self.update(pid))
         if where in ("down", "up", "top", "bottom") or PCT_RE.fullmatch(where):
             y, h = self.frame_call(pid, 0, "scroll", scroll_arg(where, int(opts.get("px") or 0)))

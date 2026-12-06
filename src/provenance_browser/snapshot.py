@@ -141,6 +141,9 @@ def dedup(items, url, footnotes=False):
     return out
 
 
+MODAL_NOTE = '(modal "%s" is open: listing only it; the page behind is dimmed/inert · snapshot --background for all)'
+
+
 def render_view(st, full=False, limit=None):
     """Lines for the elements in view (or all), the trailing summary, and {key: line} of what was shown."""
     items, url = st["items"], st["url"]
@@ -157,6 +160,8 @@ def render_view(st, full=False, limit=None):
     for it in kept:
         shown[item_key(it)] = fmt_item(it, url)
     lines = fold_lines(kept, url)
+    if st.get("modal"):
+        lines.insert(0, MODAL_NOTE % clip(st["modal"], 60))
     notes = [it for it in chosen if is_footnote(it) and item_key(it) not in shown]
     if notes:
         lines.append(f"({len(notes)} footnote links like {notes[0]['ref']} \"{notes[0]['name']}\" not listed)")
@@ -221,10 +226,15 @@ def diff_view(seen, old_texts, st, limit=40):
         elif it.get("inView"):
             rows.append(("+", it, line))
             new_seen[k] = line
+    hidden = 0
     for k, line in seen.items():
         if k not in now:
+            if st.get("modal"):  # behind the dialog, not gone: remember it so it isn't re-listed when the dialog closes
+                new_seen[k] = line
+                hidden += 1
+                continue
             removed.append(clip(line.split(" → ")[0], 70))
-    lines = []
+    lines = [MODAL_NOTE % clip(st["modal"], 60)] if hidden else []
     if len(removed) > 4:
         names = [re.sub(r'^\S+ (?:\w+ )?"?|"$', "", r) for r in removed]
         lines.append(f"- {len(removed)} gone: " + clip(", ".join(names), 120))

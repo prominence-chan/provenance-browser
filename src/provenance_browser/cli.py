@@ -15,7 +15,8 @@ Default: chrome when the extension is connected, else own. Same commands and out
 
   {prog} open <url> [--new-tab]         go to a url; prints the elements in view (--no-snap: just the title)
   {prog} snapshot [--all] [--diff]       interactive elements in view with refs (e12) + headings
-                                             (--all: whole page; --diff: only what changed since you last looked)
+                                             (--all: whole page; --diff: only what changed since you last looked;
+                                             an open modal dialog limits it to the dialog, --background: everything)
   {prog} find "<words>" [--max N]        best matching elements anywhere on the page (local fuzzy match)
   {prog} text [target] [--max N] [--grep "words"]   readable page text (main/article if there is one),
                                              truncated; --grep: only the lines with those words (+ a label line)
@@ -26,7 +27,8 @@ Default: chrome when the extension is connected, else own. Same commands and out
                                              @x,y: the last one this tab gave you; --css: viewport css px instead)
   {prog} type <ref|css> "<text>" [--submit] [--append]
   {prog} press <key> [ref]               Enter, Escape, Tab, ArrowDown, Control+a ...
-  {prog} select <ref> <value|label>
+  {prog} select <ref> <value|label>      a <select>, a custom dropdown or an autocomplete field (opens it or types,
+                                             then clicks the option with that text)
   {prog} check <target> | uncheck <target>   set a checkbox/radio/switch; clicks only if its state differs
   {prog} hover <target> | upload <ref> <file>... | scroll [down|up|top|bottom|N%|ref] [--px N]
                                              the page, or the scrollable list in view when the page doesn't scroll

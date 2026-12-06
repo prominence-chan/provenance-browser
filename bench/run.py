@@ -23,11 +23,12 @@ MODEL = os.environ.get("BENCH_MODEL", "claude-opus-5-5")
 SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
 NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
 LOG_LOCK = threading.Lock()
-# The published numbers, per config: Provenance Browser from "hard-0.3.1" (this release; the 0.3.0 runs are tagged
-# "hard" and "base-0.3.0", a same-day rerun of 0.3.0). Claude in Chrome from "hard", except the iframe task, rerun as
+# The published numbers, per config: Provenance Browser from "hard-0.3.1d" (this release; "hard-0.3.1" is the build
+# before faster list scrolling, one-call custom dropdowns and modal scoping, "hard-0.3.1b"/"c" partial dev runs of it;
+# the 0.3.0 runs are tagged "hard" and "base-0.3.0", a same-day rerun of 0.3.0). Claude in Chrome from "hard", except the iframe task, rerun as
 # "hard-iframe2" after a fixture fix (the first version counted any request under api/ as a submitted return, so one
 # agent's read-only probes overwrote a correct submission). Every row stays in the log.
-PUBLISHED = {"pb": ("hard-0.3.1", {}), "cic": ("hard", {"iframe": "hard-iframe2"})}
+PUBLISHED = {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"})}
 
 
 def load(tags=None):

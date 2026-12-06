@@ -77,22 +77,22 @@ every run. Pass/fail is decided by what the page actually recorded, not by the a
 |---|---|---|---|---|
 | Public sites (5 tasks) | 15 | 15/15 · 101k tok · 3.1 calls · 20 s | 15/15 · 369k tok · 13.2 calls · 39 s | **3.6×** |
 | Capability gate (11 tasks) | 33 | 33/33 · 136k tok · 4.6 calls · 20 s | 33/33 · 356k tok · 13.8 calls · 46 s | **2.6×** |
-| Hard multi-step (7 tasks) | 21 | 21/21 · 227k tok · 8.1 calls · 36 s | 21/21 · 574k tok · 20.4 calls · 69 s | **2.5×** |
+| Hard multi-step (7 tasks) | 21 | 21/21 · 220k tok · 7.9 calls · 30 s | 21/21 · 574k tok · 20.4 calls · 69 s | **2.6×** |
 
 The hard suite ([bench/](bench/)) chains several awkward things per task, with fresh random answers every run.
 Provenance Browser columns: 0.3.0 → this version.
 
 | task | what it involves | Provenance Browser | Claude in Chrome |
 |---|---|---|---|
-| shadow | 4-step wizard in nested shadow roots: custom combobox, icon-only stepper, calendar | 358k · 13.3 → 317k · 11.3 calls | 875k · 22.7 calls |
-| iframe | cross-origin frames three deep: lookup, checkboxes, custom dropdown, postMessage | 443k · 15.7 → 261k · 9.7 | 713k · 28.7 |
-| canvas | click shapes on a canvas, apply unlabeled SVG tools, save | 419k · 14.7 → 300k · 10.7 | 419k · 15.7 |
-| reorder | pointer-event drag reorder of 6 cards, typed-confirmation modal | 418k · 14.0 → 184k · 6.7 | 625k · 23.7 |
-| virtual | find one person among 4,000 virtualized rows (no search, duplicate names) | 348k · 12.0 → 152k · 5.0 | 550k · 15.3 |
-| debounce | autocomplete with out-of-order replies, async select, a toast that vanishes in 4 s | 187k · 6.7 → 215k · 7.7 | 467k · 23.0 |
+| shadow | 4-step wizard in nested shadow roots: custom combobox, icon-only stepper, calendar | 358k · 13.3 → 307k · 11.0 calls | 875k · 22.7 calls |
+| iframe | cross-origin frames three deep: lookup, checkboxes, custom dropdown, postMessage | 443k · 15.7 → 215k · 8.0 | 713k · 28.7 |
+| canvas | click shapes on a canvas, apply unlabeled SVG tools, save | 419k · 14.7 → 287k · 10.7 | 419k · 15.7 |
+| reorder | pointer-event drag reorder of 6 cards, typed-confirmation modal | 418k · 14.0 → 185k · 6.7 | 625k · 23.7 |
+| virtual | find one person among 4,000 virtualized rows (no search, duplicate names) | 348k · 12.0 → 167k · 5.7 | 550k · 15.3 |
+| debounce | autocomplete with out-of-order replies, async select, a toast that vanishes in 4 s | 187k · 6.7 → 217k · 7.7 | 467k · 23.0 |
 | export | hover-intent submenu, CSV download, sum a column | 158k · 5.7 → 159k · 5.7 | 373k · 14.0 |
 
-Every hard task passed 3/3 for both tools. Average cost per task: $0.20 (0.3.0: $0.25) vs $0.52. A same-day rerun of
+Every hard task passed 3/3 for both tools. Average cost per task: $0.19 (0.3.0: $0.25) vs $0.52. A same-day rerun of
 0.3.0 came in at 20/21, 356k tokens and 12.6 calls, so the drop isn't run-to-run drift.
 
 What changed: drag handles (`cursor: grab`) get refs and `drag` prints the new list order; `scroll` and
@@ -102,12 +102,19 @@ text in any frame; small pages list their short texts on arrival; unnamed icon p
 pins coordinates to one picture. In your Chrome, clicks inside cross-origin frames are now real mouse clicks,
 and a click that doesn't reach its element is retried, then reported.
 
-Where it doesn't win: `virtual` got slower (76 s vs 43 s) because `scroll --until` now walks the list a
-screenful at a time instead of giving up; it still takes the fewest tokens and calls. `debounce` and `export`
-didn't move. In the first `iframe` round, one 0.3.0 run burned 1.46M tokens because `scroll` couldn't reach a dropdown
-clipped inside a nested cross-origin frame. That round also had a fixture bug (any request under `api/` counted as
-a submission), so `iframe` was rerun for both tools. Every run is in
-[bench/results/hard_runs.jsonl](bench/results/hard_runs.jsonl).
+Also new: `scroll --until` runs each step inside the page. It strides past the rows already rendered and moves on as
+soon as the list re-renders, so it walks 4,000 virtualized rows about twice as fast without skipping any (`virtual`:
+38 s per task, down from 76 s on the previous build and 43 s on 0.3.0). It matches across cells ("Vik Okafor
+Support"), goes `up` too, and says which row matched. `select` handles custom dropdowns (ARIA combobox/listbox,
+plain-div menus, shadow DOM, frames) and autocomplete fields in one call. While a modal dialog is open, snapshots
+list only the dialog. In `text`, a `<select>` shows its current choice instead of every option.
+
+Where it doesn't win: `export` didn't move, and `debounce` sits about one call above 0.3.0 (7.7 vs 6.7). Its runs
+take 7 or 8 calls depending on whether the agent re-checks the page after the warehouses load. `shadow` gained only a little (11.3 → 11.0 calls):
+the dropdown is one call now, but the stepper and calendar still take most of the turns. In the first `iframe`
+round, one 0.3.0 run burned 1.46M tokens because `scroll` couldn't reach a dropdown clipped inside a nested
+cross-origin frame. That round also had a fixture bug (any request under `api/` counted as a submission), so `iframe`
+was rerun for both tools. Every run is in [bench/results/hard_runs.jsonl](bench/results/hard_runs.jsonl).
 
 Provenance Browser ran headless on its own Chromium with [SKILL.md](SKILL.md) in the prompt; Claude in Chrome
 drove a real Chrome. Tokens include cache reads and writes across the whole session. The first two suites were

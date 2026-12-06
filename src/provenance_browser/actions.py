@@ -153,10 +153,10 @@ class Target(VisionMixin):
 
 
     # --- observation
-    def snap(self, pid, margin=0):
+    def snap(self, pid, margin=0, background=False):
         items, meta, urls, texts = [], {"url": "", "title": "", "scroll": [0, 0]}, [], []
         pre = self.prefixes.setdefault(pid, {})
-        for fkey, furl, main, res in self.frames_call(pid, "snapshot", {"margin": margin}):
+        for fkey, furl, main, res in self.frames_call(pid, "snapshot", {"margin": margin, "background": background}):
             if not isinstance(res, dict):
                 continue
             urls.append(furl or res.get("url", ""))
@@ -164,7 +164,7 @@ class Target(VisionMixin):
                 p = ""
                 meta = {"url": res["url"], "title": res["title"], "scroll": res["scroll"],
                         "visuals": res.get("visuals") or [], "doc": res.get("doc"), "vw": res.get("vw") or 1280,
-                        "vh": res.get("vh") or 900}
+                        "vh": res.get("vh") or 900, "modal": res.get("modal")}
             else:
                 if fkey not in pre:
                     pre[fkey] = f"f{len(pre) + 1}"
@@ -327,7 +327,7 @@ class Target(VisionMixin):
     # --- shared commands
     def cmd_snapshot(self, args, opts):
         pid = self.pid_for(opts)
-        st = self.snap(pid, int(opts.get("margin") or 0))
+        st = self.snap(pid, int(opts.get("margin") or 0), background=bool(opts.get("background")))
         if opts.get("diff") and pid in self.views and nohash(self.views[pid]["url"]) == nohash(st["url"]):
             return "\n".join(self.update(pid, st, head_always=True))
         lines = [self.head_of(pid, st)]
@@ -544,7 +544,8 @@ class Target(VisionMixin):
     def with_vision(self, cmd, msg, opts):
         if cmd not in ACTIONS or "vision (" in msg or re.search(
                 r"^usage:|no such file|refused|password|payment|isn't connected|unknown (modifier|key|command)"
-                r"|didn't answer|disconnected|no tab \d|no agent tab|^no shot#|shot#\d+ isn't a picture", msg):
+                r"|didn't answer|disconnected|no tab \d|no agent tab|^no shot#|shot#\d+ isn't a picture"
+                r"|matches several options|no option matching|no option reading", msg):
             return msg
         try:
             pid = self.pid_for(opts)
@@ -625,30 +626,90 @@ class Target(VisionMixin):
         self.acted = [r for r in ((src or {}).get("local"), (dst or {}).get("local")) if r]
         return self.after(pid, before, what, opts)
 
-    def scroll_until(self, pid, text, opts):
+    def press_ref(self, pid, fkey, ref):
+        """A plain left click on a frame-local ref: trusted mouse events in the main frame, synthetic ones elsewhere."""
+        if fkey == self.main_key(pid):
+            p = self.frame_call(pid, fkey, "point", ref)
+            if p and not p.get("covered"):
+                self.mouse_click(pid, p["x"], p["y"])
+                return True
+        return bool(self.frame_call(pid, fkey, "click", {"ref": ref}))
+
+    def select_custom(self, pid, info, desc, values, opts):
+        """`select` on a custom dropdown (ARIA combobox / listbox, a button that opens one, shadow DOM included):
+        open it, pick the option whose text matches, click it: one call instead of open, look, click."""
+        fkey, ref, want = info["fkey"], info["local"], " ".join(str(v) for v in values).strip()
+        before = self.url_of(pid)
+        o = self.frame_call(pid, fkey, "comboOption", {"ref": ref, "text": want, "mark": True})
+        if o is None:
+            raise UserError(f"{desc} is gone: run `snapshot` again")
+        typed = False
+        if not o.get("ref"):
+            if not o.get("open"):
+                self.press_ref(pid, fkey, ref)
+            end = time.time() + 3
+            while True:
+                time.sleep(0.15)
+                o = self.frame_call(pid, fkey, "comboOption", {"ref": ref, "text": want}) or {}
+                if o.get("ref") or time.time() > end:
+                    break
+                if (o.get("input") and not typed and fkey == self.main_key(pid)
+                        and (not o.get("open") or o.get("options"))):  # a filterable combobox: type to filter it
+                    self.frame_call(pid, fkey, "focus", {"ref": ref, "append": False})
+                    self.insert_text(pid, want)
+                    typed, end = True, time.time() + 4
+        if not o.get("ref"):
+            if o.get("ambiguous"):
+                raise UserError(f'{desc}: "{want}" matches several options: ' + " | ".join(o["ambiguous"])
+                                + " (use the full option text)")
+            if o.get("options"):
+                more = f" … +{o['more']} more" if o.get("more") else ""
+                raise UserError(f'{desc}: no option matching "{want}"; it offers: ' + " | ".join(o["options"]) + more)
+            raise UserError(f'{desc} isn\'t a <select>; clicked it, but no option reading "{want}" appeared '
+                            "(`snapshot` shows what's open now)")
+        if o.get("disabled"):
+            raise UserError(f'{desc}: option "{o["text"]}" is disabled')
+        self.press_ref(pid, fkey, o["ref"])
+        time.sleep(0.1)
+        self.acted = [self.frame_ref(pid, fkey, ref)]
+        now = self.try_call(pid, fkey, "comboValue", ref)
+        what = f'selected "{clip(o["text"], 60)}" in {desc}'
+        if now and o["text"].lower() not in now.lower() and not typed:
+            what += f' (it now shows "{clip(now, 50)}")'
+        return self.after(pid, before, what, opts)
+
+    def scroll_until(self, pid, text, opts, where="down"):
         """Scroll down (pages that load more as you scroll, and virtualized lists, included) until `text` is on the page;
-        stop at the end."""
+        stop at the end. Each step runs in the page: it scrolls past what's already rendered (at least 85% of the
+        scroller), then waits only until the DOM has settled; a page that doesn't react gets a short, learned wait."""
         main = self.main_key(pid)
-        end, n, stuck = time.time() + float(opts.get("timeout") or 60), 0, 0
-        last = None
+        end, n, stuck, lag, height = time.time() + float(opts.get("timeout") or 90), 0, 0, None, None
+        multi = len(self.frames_call(pid, "exists", {"text": text})) > 1
         while time.time() < end:
-            if any(r is True for _, _, _, r in self.frames_call(pid, "exists", {"text": text})):
+            hit = (any(r is True for _, _, _, r in self.frames_call(pid, "exists", {"text": text})) if multi or not n
+                   else last.get("found"))
+            if hit:
                 r = self.frame_call(pid, main, "tag", {"text": text})
+                row = ""
                 if r and not r.get("error"):
                     self.frame_call(pid, main, "scroll", {"ref": r["ref"]})
-                time.sleep(0.2)
-                return f'scrolled down {n}x until "{clip(text, 40)}": found'
-            y, h = self.frame_call(pid, main, "scroll", {"where": "down"})
+                    if r.get("text") and r["text"].lower() != text.strip().lower():
+                        row = f' in "{clip(r["text"], 90)}"'
+                time.sleep(0.1)
+                return f'scrolled {where} {n}x until "{clip(text, 40)}": found{row}'
+            # nothing changed after the last step: wait longer than the slowest reaction seen so far before giving up
+            wait = 1500 if lag is None else min(1500, max(250, 3 * lag))
+            last = self.frame_call(pid, main, "scrollStep", {"text": text, "wait": wait if stuck else min(wait, 600),
+                                                             "dir": where})
             n += 1
-            time.sleep(0.25)
-            self.wait_busy(pid, 4)
-            m = self.frame_call(pid, main, "metrics")
-            cur = (m["sy"], m["ch"], y, h)
-            stuck = stuck + 1 if cur == last else 0
-            last = cur
-            if stuck >= 4 or n >= 400:
+            if last.get("lag") is not None:
+                lag = max(lag or 0, last["lag"])
+            stuck = 0 if last.get("moved") or last.get("max") != height else stuck + 1  # moved, or more loaded
+            height = last.get("max")
+            if stuck >= 3 or n >= 600:
                 break
-        return f'scrolled down {n}x: "{clip(text, 40)}" isn\'t on the page (reached the end or gave up)'
+        return (f'scrolled {where} {n}x: "{clip(text, 40)}" isn\'t on the page (reached the '
+                f'{"top" if where == "up" else "end"} or gave up)')
 
     def cmd_console(self, args, opts):
         pid = self.pid_for(opts)
