@@ -1,18 +1,21 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "provenance-browser"
 version = "0.3.0"
-description = "A fast, token-efficient browser harness for AI agents: persistent daemon, CLI, stdio MCP server, and a Chrome extension bridge to your own logged-in Chrome."
+description = "Token-efficient browser harness for AI agents: CLI, MCP server, and Chrome bridge."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["browser", "agents", "mcp", "playwright", "chrome-extension", "llm"]
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3 :: Only",
   "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
   "Topic :: Internet :: WWW/HTTP :: Browsers",
@@ -26,6 +29,7 @@ dev = ["playwright>=1.40", "pyflakes", "Pillow"]
 [project.urls]
 Homepage = "https://github.com/prominence-chan/provenance-browser"
 Repository = "https://github.com/prominence-chan/provenance-browser"
+Issues = "https://github.com/prominence-chan/provenance-browser/issues"
 
 [project.scripts]
 provenance-browser = "provenance_browser.cli:entry"

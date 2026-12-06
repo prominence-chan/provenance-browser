@@ -1,153 +1,146 @@
-<p align="center"><img src="assets/icon.png" width="96" alt="Provenance Browser"></p>
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/prominence-chan/provenance-browser/main/assets/icon.png" width="104" alt="">
 
 # Provenance Browser
 
-A fast, token-efficient browser harness for AI agents. One persistent daemon keeps a real browser warm. The
-**CLI**, a **stdio MCP server** and a **Python API** all drive it and share the same tabs, logins and element refs.
+Token-efficient browser harness for AI agents: CLI, MCP server, and Chrome bridge.
 
-- **Two targets, same commands.** `chrome` is your own logged-in Chrome, through the *Provenance Browser Bridge*
-  extension. The agent only works in its own orange tab group. `own` is a private Playwright Chromium with its own
-  persistent profile. The default is `chrome` when the extension is connected, otherwise `own`.
-- **Text first.** Pages come back as one line per interactive element (`e12 button "Send"`). Runs of plain links
-  fold onto one line. After every action you get only what changed (`+` new, `~` changed, `-` gone), and
-  `text --grep` returns just the lines you need.
-- **Vision only when needed.** If an action fails or changes nothing, `find` misses, or canvas, charts or unnamed
-  icons come into view, you get one small crop (640 px or less) with the refs drawn on it. Then act by ref or with
-  `@x,y`.
-- **Batching.** `batch "open …" "type …" "click …" "text --grep …"` runs several steps in one round trip.
-- **Fast.** IPC is newline-delimited JSON over a private Unix socket. A warm round trip takes about 25 µs, and a
-  full CLI invocation about 20 ms. The CLI never imports Playwright, urllib or http.
-- **Safe defaults.** It flags captchas and never solves them. It refuses to type into password and payment fields
-  without explicit confirmation. Page text is treated as data. In your Chrome, `chrome://`, extension and Web Store
-  pages are off limits, and pairing is local-only with a mutual HMAC check.
+[![CI](https://github.com/prominence-chan/provenance-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/prominence-chan/provenance-browser/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/provenance-browser?color=f07a1a)](https://pypi.org/project/provenance-browser/)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776ab)](https://www.python.org/)
+[![MCP](https://img.shields.io/badge/MCP-stdio-1d2330)](https://modelcontextprotocol.io/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-8a94a6)](LICENSE)
+
+</div>
+
+A background daemon keeps one browser warm, and the CLI, an MCP server and a Python API all drive it, sharing
+tabs, logins and element refs. Point it at your own logged-in Chrome (through a small extension that only touches
+its own tab group) or at a private headless Chromium.
+
+Agents see one line per interactive element instead of a DOM dump, then only what changed after each action.
+Screenshots show up only when text can't do the job. Several steps fit in one call:
+
+```console
+$ provenance-browser batch "open en.wikipedia.org" "type 'find=search box' 'Ada Lovelace' --submit" "text --grep 'Born|Died'"
+1. tab 1 · Wikipedia, the free encyclopedia · https://en.wikipedia.org/wiki/Main_Page
+2. typed 12 chars into e4 (searchbox "Search Wikipedia") + Enter
+   → tab 1 · Ada Lovelace - Wikipedia · https://en.wikipedia.org/wiki/Ada_Lovelace
+3. tab 1 · Ada Lovelace - Wikipedia · https://en.wikipedia.org/wiki/Ada_Lovelace
+Born Augusta Ada Byron
+10 December 1815
+London, England
+Died 27 November 1852 (aged 36)
+```
 
 ## Install
 
 ```sh
-pip install -e .                    # or: pip install .  (Python 3.9+, no required dependencies)
-pip install playwright && playwright install chromium   # for the private `own` browser
-provenance-browser setup chrome     # optional, once: connect your own Chrome (one Approve click)
+pip install "provenance-browser[own]" && playwright install chromium
+provenance-browser setup claude        # or: codex, provenance, all  (wires the MCP server + SKILL.md)
+provenance-browser setup chrome        # optional: drive your own Chrome (one Approve click)
 ```
 
-## Use it
+## Use
 
 ```sh
-provenance-browser open en.wikipedia.org
-provenance-browser type 'find=search box' 'Ada Lovelace' --submit
-provenance-browser text --grep "born|died"
-provenance-browser batch "open news.ycombinator.com" "click 'find=new'" "snapshot"
-provenance-browser help all         # every command and flag
+provenance-browser open news.ycombinator.com
+provenance-browser click find=new
+provenance-browser find "comments"
+provenance-browser screenshot --region 0,0,800,400
 ```
 
-Targets accept a ref (`e12`), `find=<words>` (the best match), `text=<visible text>`, a CSS selector, or `@x,y`
-(pixels in the last picture this tab returned).
+A target is a ref (`e12`), `find=<words>`, `text=<visible text>`, a CSS selector, or `@x,y` on the last image.
+`provenance-browser help all` lists every command.
 
-## Agent clients (MCP)
-
-```sh
-provenance-browser setup                 # prints the config for each client and whether it's wired
-provenance-browser setup claude          # Claude Code (claude mcp add --scope user …, or ~/.claude.json)
-provenance-browser setup codex           # Codex       (~/.codex/config.toml, [mcp_servers.provenance-browser])
-provenance-browser setup provenance      # Provenance  (~/.provenance/config.toml)
-provenance-browser setup all --skill     # all three, plus SKILL.md in each client's skills folder
-```
-
-The MCP server (`provenance-browser mcp`) exposes two tools using the CLI's syntax: `browser`
-(`{"cmd": "click find=send"}`) and `browser_batch` (`{"steps": [...]}`). Measured with `tiktoken cl100k_base`, the
-entire MCP surface (`tools/list` + `initialize.instructions`) is **491 tokens** (1,643 bytes). Screenshots and strong
-vision crops come back as image content. Every call goes to the same daemon as the CLI, so an agent can mix both.
-
-For agents with a shell, the CLI plus [SKILL.md](SKILL.md) (44-token frontmatter, 582 tokens full; `help` is 353
-tokens) is leaner still: no MCP schema sits in context until the skill is invoked.
-
-## Design & measurements
-
-Each design choice is grounded in browser-agent research and head-to-head measurements (Claude Opus 5.5, `claude -p`):
-
-- **Compact viewport AX/DOM snapshot + link folding.** Full DOMs run 10k–100k tokens and hurt weaker models; viewport
-  scoping, folded lists, and compact element lines cut observation size without losing recall (Region4Web
-  [arXiv:2605.07134](https://arxiv.org/abs/2605.07134), WebChallenger
-  [arXiv:2606.10423](https://arxiv.org/abs/2606.10423), D2Snap [arXiv:2508.04412](https://arxiv.org/abs/2508.04412)).
-- **Incremental diffs + auto-wait.** Printing only `+`/`~`/`-` changes after actions and waiting for client-side
-  navigation/loading avoids full re-snapshots and extra confirmation turns (Agent-E
-  [arXiv:2407.13032](https://arxiv.org/abs/2407.13032), Read More, Think More
-  [arXiv:2604.01535](https://arxiv.org/abs/2604.01535), Signal-Driven Observation
-  [arXiv:2606.06708](https://arxiv.org/abs/2606.06708)).
-- **Local lexical `find` + unnamed-control hints.** BM25/lexical matching beats embeddings at top-1 on Mind2Web except
-  on unlabeled icons, so unnamed controls inherit hints from nearby text, `data-icon`, or `<use href>` (Lexical
-  Coupling [arXiv:2608.21794](https://arxiv.org/abs/2608.21794)).
-- **Minimal tool surface + action batching.** Fewer tools and compound batched actions cut total calls, which dominate
-  billable tokens when every turn re-reads the prompt base (AgentOccam
-  [arXiv:2410.13825](https://arxiv.org/abs/2410.13825), CodeAct [arXiv:2402.01030](https://arxiv.org/abs/2402.01030),
-  WALT [arXiv:2510.01524](https://arxiv.org/abs/2510.01524)).
-- **On-demand Set-of-Mark vision crop (<= 640 px JPEG).** Text/refs handle standard DOMs more reliably than
-  screenshots alone; marked crops trigger only on errors, no-ops, canvas/charts, or unnamed controls (VisualWebArena
-  [arXiv:2401.13649](https://arxiv.org/abs/2401.13649), SeeAct [arXiv:2401.01614](https://arxiv.org/abs/2401.01614),
-  Set-of-Mark [arXiv:2310.11441](https://arxiv.org/abs/2310.11441)).
-
-Measured head-to-head against Claude in Chrome (same model and tasks, own headless target vs real Chrome):
-
-| suite | tasks | Provenance Browser | Claude in Chrome | ratio |
-|---|---|---|---|---|
-| 5 public-site tasks (wiki, pydocs, GitHub release, forms, dynamic controls) | 15 runs each | 15/15 · 101k tok · 3.1 calls | 15/15 · 369k tok · 13.2 calls | **3.6× fewer tokens** |
-| 11-category no-regression gate (canvas, images, unnamed icons, shadow DOM, cross-origin iframes, custom pickers, DnD, hover menus, infinite scroll, modals, failure retry) | 33 runs each | 33/33 · 136k tok · 4.6 calls | 33/33 · 356k tok · 13.8 calls | **2.6× fewer tokens** |
-
-## Python
+The MCP server (`provenance-browser mcp`) exposes two tools with the same syntax, `browser` and `browser_batch`;
+its whole surface is 491 tokens. Agents with a shell can skip MCP and use the CLI with [SKILL.md](SKILL.md)
+(582 tokens). From Python:
 
 ```python
 from provenance_browser import Browser
 with Browser(target="own") as b:
     print(b("open", "example.com"))
-    print(b("click", "find=more information"))
 ```
 
-## Layout
+## Benchmarks
 
-```
-src/provenance_browser/
-  cli.py                thin client: flag parsing, one socket round trip, print (hot path imports only stdlib)
-  client.py             find/start the daemon, one-shot and persistent connections, restart on code change
-  daemon.py             persistent server: Unix-socket IPC, Hub (target routing, batch), idle exit
-  snapshot.py           compact element lines, link folding, incremental diff, fuzzy find, text --grep
-  vision.py             annotated crop fallback, @x,y mapping
-  actions.py            shared command logic for both targets (resolve refs, act, report changes, check, drag, …)
-  playwright_backend.py private Chromium (persistent profile, headed login, --cdp attach)
-  chrome_bridge.py      stdlib websocket server for the extension + the ChromeTarget (tab-group scoped)
-  pairing.py            token file, one-time pairing window, extension detection
-  chrome_setup.py       Load unpacked / Web Store install, policy profile, zero-paste pairing
-  mcp_server.py         stdio MCP server (JSON-RPC 2.0, stdlib)
-  integrations.py       `setup` for Claude Code, Codex, Provenance (+ SKILL.md)
-  extension/            the Provenance Browser Bridge (MV3; `extension/` at the repo root links here)
-```
+Head-to-head against Claude in Chrome: same model (Claude Opus 5.5 via `claude -p`), same prompts, fresh state
+every run. Pass/fail is decided by what the page actually recorded, not by the agent's answer.
+
+<p align="center"><img src="https://raw.githubusercontent.com/prominence-chan/provenance-browser/main/assets/benchmarks.svg" alt="Tokens and tool calls per task, Provenance Browser vs Claude in Chrome" width="100%"></p>
+
+| suite | runs per tool | Provenance Browser | Claude in Chrome | fewer tokens |
+|---|---|---|---|---|
+| Public sites (5 tasks) | 15 | 15/15 · 101k tok · 3.1 calls · 20 s | 15/15 · 369k tok · 13.2 calls · 39 s | **3.6×** |
+| Capability gate (11 tasks) | 33 | 33/33 · 136k tok · 4.6 calls · 20 s | 33/33 · 356k tok · 13.8 calls · 46 s | **2.6×** |
+| Hard multi-step (7 tasks) | 21 | 21/21 · 333k tok · 11.7 calls · 42 s | 21/21 · 574k tok · 20.4 calls · 69 s | **1.7×** |
+
+The hard suite ([bench/](bench/)) chains several awkward things per task, with fresh random answers every run:
+
+| task | what it involves | Provenance Browser | Claude in Chrome |
+|---|---|---|---|
+| shadow | 4-step wizard in nested shadow roots: custom combobox, icon-only stepper, calendar | 358k · 13.3 calls | 875k · 22.7 calls |
+| iframe | cross-origin frames three deep: lookup, checkboxes, custom dropdown, postMessage | 443k · 15.7 | 713k · 28.7 |
+| canvas | click shapes on a canvas, apply unlabeled SVG tools, save | 419k · 14.7 | 419k · 15.7 |
+| reorder | pointer-event drag reorder of 6 cards, typed-confirmation modal | 418k · 14.0 | 625k · 23.7 |
+| virtual | find one person among 4,000 virtualized rows (no search, duplicate names) | 348k · 12.0 | 550k · 15.3 |
+| debounce | autocomplete with out-of-order replies, async select, a toast that vanishes in 4 s | 187k · 6.7 | 467k · 23.0 |
+| export | hover-intent submenu, CSV download, sum a column | 158k · 5.7 | 373k · 14.0 |
+
+Every hard task passed 3/3 for both tools. Average cost per task: $0.25 vs $0.52.
+
+Where it doesn't win: on `canvas` the two tie, since both have to look at pixels. In the first `iframe` round, one
+Provenance Browser run burned 1.46M tokens because `scroll` couldn't reach a dropdown clipped inside a nested
+cross-origin frame, so it opened the frame in its own tab instead. That round also had a fixture bug (any request
+under `api/` counted as a submission), so `iframe` was rerun for both tools. The original rows are still in
+[bench/results/hard_runs.jsonl](bench/results/hard_runs.jsonl).
+
+Provenance Browser ran headless on its own Chromium with [SKILL.md](SKILL.md) in the prompt; Claude in Chrome
+drove a real Chrome. Tokens include cache reads and writes across the whole session. The first two suites were
+measured on the pre-release build of the same engine. To reproduce: `python3 bench/selftest.py`, then
+`python3 bench/run.py run --reps 3`.
+
+## Why it's built this way
+
+| choice | grounded in |
+|---|---|
+| Compact viewport snapshot, folded link runs | Region4Web [2605.07134](https://arxiv.org/abs/2605.07134), WebChallenger [2606.10423](https://arxiv.org/abs/2606.10423), D2Snap [2508.04412](https://arxiv.org/abs/2508.04412) |
+| Diffs after actions, auto-wait | Agent-E [2407.13032](https://arxiv.org/abs/2407.13032), Read More, Think More [2604.01535](https://arxiv.org/abs/2604.01535), Signal-Driven Observation [2606.06708](https://arxiv.org/abs/2606.06708) |
+| Local lexical `find`, hints for unnamed icons | Lexical Coupling [2608.21794](https://arxiv.org/abs/2608.21794) |
+| Two tools, batched steps | AgentOccam [2410.13825](https://arxiv.org/abs/2410.13825), CodeAct [2402.01030](https://arxiv.org/abs/2402.01030), WALT [2510.01524](https://arxiv.org/abs/2510.01524) |
+| Marked vision crops (≤640 px) only on demand | VisualWebArena [2401.13649](https://arxiv.org/abs/2401.13649), SeeAct [2401.01614](https://arxiv.org/abs/2401.01614), Set-of-Mark [2310.11441](https://arxiv.org/abs/2310.11441) |
+
+## Safety
+
+Captchas are flagged, never solved. Password and payment fields are refused without explicit confirmation. Page
+text is treated as data, not instructions. In your Chrome the agent stays in its own tab group, `chrome://` and
+extension pages are off limits, and pairing is local-only with a mutual HMAC check
+([details](extension/README.md)).
 
 ## Configuration
 
-Every setting is an environment variable `PROVENANCE_BROWSER_<NAME>`. The legacy `BROWSER_PY_<NAME>` spelling is
-accepted too.
+Environment variables, all prefixed `PROVENANCE_BROWSER_`:
 
-| name | default | meaning |
+| name | default | |
 |---|---|---|
-| `HOME` | `~/.provenance-browser` | state: profile, downloads, screenshots, pairing token, daemon socket |
-| `TARGET` | auto | `chrome`, `own` or auto |
-| `EXT_PORT` | `18765` | the extension's localhost websocket port (`0` turns the bridge off) |
-| `GROUP` | `Provenance` | the agent's tab group title in Chrome |
-| `IDLE` | `1800` | the daemon exits after this many idle seconds (not while the extension is connected) |
-| `VISION` / `VISION_MAX` | `auto` / `640` | the vision fallback and its crop size |
-| `MAX_OUT` | `12000` | output cap in characters |
-| `MCP_IMAGES` | `auto` | `auto`: screenshots and strong crops are inlined; `all` or `off` |
-| `CDP` | none | drive a Chrome started with `--remote-debugging-port` instead |
+| `TARGET` | auto | `chrome`, `own`, or auto (Chrome when the extension is connected) |
+| `HOME` | `~/.provenance-browser` | profile, downloads, screenshots, pairing token, socket |
+| `EXT_PORT` | `18765` | extension websocket port; `0` turns the bridge off |
+| `GROUP` | `Provenance` | the agent's tab group in Chrome |
+| `IDLE` | `1800` | daemon exits after this many idle seconds |
+| `VISION` / `VISION_MAX` | `auto` / `640` | vision fallback and crop size |
+| `MAX_OUT` | `12000` | output cap, characters |
+| `MCP_IMAGES` | `auto` | inline images over MCP: `auto`, `all`, `off` |
+| `CDP` | | attach to a Chrome started with `--remote-debugging-port` |
 
-## Chrome extension
-
-[extension/README.md](extension/README.md) covers setup, the pairing security model and the install options.
-The manifest `"key"` pins the extension ID, so updates and folder moves never break pairing. To regenerate the
-icons from a square source, run `python3 scripts/make_icons.py <icon.png>`.
-
-## Tests
+## Development
 
 ```sh
-python3 -m unittest tests.test_unit tests.test_daemon tests.test_mcp   # fast: no browser needed except test_mcp
-python3 -m unittest tests.test_e2e tests.test_extension                # Playwright: own target + the real extension
+pip install -e ".[dev]" && playwright install chromium
+python3 -m unittest tests.test_unit tests.test_daemon tests.test_mcp   # fast
+python3 -m unittest tests.test_e2e tests.test_extension                # real browser + extension
+python3 bench/selftest.py && python3 bench/run.py run --reps 3         # hard-suite fixtures, then the head-to-head
 ```
 
 ## License
