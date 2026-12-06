@@ -1,22 +1,39 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><style>
-body{font:13px system-ui;width:300px;margin:12px;color:#222}
-body.tab{width:auto;max-width:440px;margin:40px auto;font-size:15px}
-h1{font-size:14px;margin:0 0 8px;display:flex;align-items:center;gap:8px}body.tab h1{font-size:18px}
-h1 img{width:20px;height:20px}body.tab h1 img{width:28px;height:28px}
-#st{padding:6px 8px;border-radius:6px;background:#eee;margin-bottom:10px}
-#st.ready,#st.driving{background:#e3f4e4}#st.denied{background:#fde4e4}#st.paused{background:#eee}
-#st.pairing{background:#fff1e0}
-#pair{display:none;border:2px solid #ff8a1f;border-radius:8px;padding:10px;margin-bottom:10px}
-#code{font:700 26px ui-monospace,monospace;letter-spacing:4px;margin:6px 0}
-#hint{display:none;margin-bottom:10px;line-height:1.4}
-code{background:#f2f2f2;padding:1px 4px;border-radius:3px}
-label{display:block;margin:6px 0 2px;color:#555;font-size:12px}
-input{width:100%;box-sizing:border-box;padding:5px;font:12px ui-monospace,monospace}
-.row{display:flex;gap:6px;margin-top:10px}button{flex:1;padding:6px;cursor:pointer}
-#approve{background:#ff8a1f;border:0;color:#111;font-weight:600}
-details{margin-top:10px;color:#555}summary{cursor:pointer;font-size:12px}
-small{color:#777;display:block;margin-top:10px;line-height:1.35}
+:root{--bg:#0e0f12;--surface:#16181e;--surface-2:#1e2129;--border:#272a34;--text:#f1f3f5;--muted:#9aa0ad;--accent:#ff8a1f;--accent-hover:#ff9d42;--green:#34d399;--red:#f87171}
+*{box-sizing:border-box}
+body{font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;width:320px;margin:0;padding:14px;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+body.tab{width:auto;max-width:440px;margin:48px auto;padding:24px;border:1px solid var(--border);border-radius:14px;font-size:14px}
+h1{font-size:14px;font-weight:600;letter-spacing:-0.01em;margin:0 0 12px;display:flex;align-items:center;gap:9px}
+body.tab h1{font-size:17px}
+h1 img{width:22px;height:22px;border-radius:5px}
+body.tab h1 img{width:28px;height:28px;border-radius:7px}
+#st{padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);margin-bottom:12px;font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:8px}
+#st::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted);flex-shrink:0}
+#st.ready,#st.driving{color:#d1fae5;border-color:rgba(52,211,153,.25);background:rgba(52,211,153,.08)}
+#st.ready::before,#st.driving::before{background:var(--green)}
+#st.driving::before{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+#st.denied{color:#fee2e2;border-color:rgba(248,113,113,.3);background:rgba(248,113,113,.09)}
+#st.denied::before{background:var(--red)}
+#st.pairing{color:#ffedd5;border-color:rgba(255,138,31,.35);background:rgba(255,138,31,.1)}
+#st.pairing::before{background:var(--accent)}
+#pair{display:none;border:1px solid rgba(255,138,31,.5);background:rgba(255,138,31,.07);border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px}
+#code{font:700 24px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:5px;color:var(--accent);text-align:center;margin:10px 0;padding:8px;background:var(--bg);border-radius:7px;border:1px solid var(--border)}
+#hint{display:none;margin-bottom:12px;padding:10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);color:var(--muted);font-size:12px;line-height:1.5}
+code{background:var(--surface-2);color:var(--text);padding:1.5px 5px;border-radius:4px;font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+label{display:block;margin:8px 0 4px;color:var(--muted);font-size:11.5px}
+input{width:100%;padding:7px 9px;border-radius:7px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:12px ui-monospace,SFMono-Regular,Menlo,monospace;outline:none}
+input:focus{border-color:var(--accent)}
+.row{display:flex;gap:8px;margin-top:10px}
+button{flex:1;padding:7px 10px;border-radius:7px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font:500 12.5px inherit;cursor:pointer;transition:background .12s,border-color .12s}
+button:hover{background:#262a35;border-color:#383d4c}
+#approve{background:var(--accent);border-color:var(--accent);color:#111;font-weight:600}
+#approve:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+details{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);color:var(--muted)}
+summary{cursor:pointer;font-size:12px;user-select:none;color:var(--muted)}
+summary:hover{color:var(--text)}
+small{color:var(--muted);display:block;margin-top:12px;font-size:11.5px;line-height:1.45}
+b{color:var(--text);font-weight:600}
 </style></head><body>
 <h1><img src="icon48.png" alt="">Provenance Browser Bridge</h1>
 <div id="st">…</div>
@@ -29,15 +46,13 @@ small{color:#777;display:block;margin-top:10px;line-height:1.35}
 <div id="hint">Not paired yet: run <code id="setupcmd">provenance-browser setup chrome</code> in a terminal on this
 computer, then approve here.</div>
 <div class="row"><button id="pause">Stop agent</button></div>
-<details><summary>Advanced: paste a token / port</summary>
+<details><summary>Advanced: token &amp; port</summary>
 <label for="token">Pairing token (from the <code>pair</code> command)</label>
 <input id="token" type="password" placeholder="paste token" autocomplete="off">
 <label for="port">Daemon port</label>
 <input id="port" type="number" placeholder="18765">
 <div class="row"><button id="save">Save &amp; connect</button></div>
 </details>
-<small>The agent only works in tabs of its own orange tab group, <b id="group">Provenance</b> (drag a tab in to hand it over, out to take it back).
-It never touches chrome:// or extension pages. Stop agent (or Cancel on Chrome's debugging bar) cuts it off until you
-resume.</small>
+<small>Works only in the orange <b id="group">Provenance</b> tab group (drag a tab in to hand it over, out to take it back). Never touches chrome:// or extension pages.</small>
 <script src="popup.js"></script>
 </body></html>

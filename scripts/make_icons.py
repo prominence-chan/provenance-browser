@@ -2,13 +2,13 @@
 
     python3 scripts/make_icons.py <source.png> [extension dir]
 
-icon128 keeps 96 px of art inside 16 px transparent padding (what the Chrome Web Store asks for); icon48 has a 2 px
-margin; icon16 is full-bleed with a light unsharp mask so it stays crisp in the toolbar."""
+icon128 keeps 112 px of art inside 8 px transparent padding; icon48 and icon16 are full-bleed with a light unsharp mask
+so they stay crisp in the toolbar."""
 import os, sys
 
 from PIL import Image, ImageFilter
 
-SIZES = ((16, 16), (48, 44), (128, 96))  # (canvas, art)
+SIZES = ((16, 16), (48, 48), (128, 112))  # (canvas, art)
 
 
 def tile(im, size, art):

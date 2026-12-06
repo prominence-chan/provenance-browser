@@ -67,8 +67,8 @@ function refuse(url) {
 // ------------------------------------------------------------------ badge / indicator
 function setState(s, d = '') {
   state = s; detail = d;
-  const map = {driving: ['ON', '#ff8a1f'], ready: ['•', '#2e7d32'], denied: ['!', '#c62828'], paused: ['II', '#757575'],
-               unpaired: ['?', '#757575'], pairing: ['?', '#ff8a1f']};
+  const map = {driving: ['ON', '#ff8a1f'], ready: ['', '#2e7d32'], denied: ['!', '#c62828'], paused: ['II', '#757575'],
+               unpaired: ['', '#757575'], pairing: ['?', '#ff8a1f']};
   const [text, color] = map[s] || ['', '#757575'];
   chrome.action.setBadgeText({text}).catch(() => {});
   chrome.action.setBadgeBackgroundColor({color}).catch(() => {});
