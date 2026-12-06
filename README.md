@@ -7,7 +7,7 @@
 Token-efficient browser harness for AI agents: CLI, MCP server, and Chrome bridge.
 
 [![CI](https://github.com/prominence-chan/provenance-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/prominence-chan/provenance-browser/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/provenance-browser?color=f07a1a)](https://pypi.org/project/provenance-browser/)
+[![PyPI](https://img.shields.io/pypi/v/provenance-browser?color=f07a1a&cacheSeconds=3600)](https://pypi.org/project/provenance-browser/)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776ab)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio-1d2330)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-8a94a6)](LICENSE)
