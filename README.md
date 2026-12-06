@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/prominence-chan/provenance-browser/main/assets/icon.png" width="104" alt="">
+<img src="https://raw.githubusercontent.com/prominence-chan/provenance-browser/main/assets/benchmarks.svg" alt="Tokens and tool calls per run, Provenance Browser vs Claude in Chrome" width="100%">
 
 # Provenance Browser
 
@@ -71,8 +71,6 @@ with Browser(target="own") as b:
 Head-to-head against Claude in Chrome: same model (Claude Opus 5.5 via `claude -p`), same prompts, fresh state
 every run. Pass/fail is decided by what the page actually recorded, not by the agent's answer.
 
-<p align="center"><img src="https://raw.githubusercontent.com/prominence-chan/provenance-browser/main/assets/benchmarks.svg" alt="Tokens and tool calls per task, Provenance Browser vs Claude in Chrome" width="100%"></p>
-
 | suite | runs per tool | Provenance Browser | Claude in Chrome | fewer tokens |
 |---|---|---|---|---|
 | Public sites (5 tasks) | 15 | 15/15 · 101k tok · 3.1 calls · 20 s | 15/15 · 369k tok · 13.2 calls · 39 s | **3.6×** |
@@ -111,9 +109,11 @@ matched. `select` handles custom dropdowns (ARIA combobox/listbox,
 plain-div menus, shadow DOM, frames) and autocomplete fields in one call. While a modal dialog is open, snapshots
 list only the dialog. In `text`, a `<select>` shows its current choice instead of every option.
 
-Where it doesn't win: `export` didn't move, and `debounce` sits about one call above 0.3.0 (7.7 vs 6.7). Its runs
-take 7 or 8 calls depending on whether the agent re-checks the page. `shadow` gained only a little (11.3 → 11.0
-calls): the dropdown is one call now, but the other widgets still take most of the turns. In the first `iframe`
+Where it doesn't win: `export` and `debounce` didn't move. `debounce` shows 7.7 calls against 6.7 above, but that's
+noise: each run takes 6, 7 or 8 calls depending on whether the agent re-checks the page after booking (about 27k
+tokens a call). A 5-run rerun of this build averaged 197k tokens and 7.0 calls, level with the same-day 0.3.0 rerun
+(196k, 7.0). `shadow` gained only a little over the previous build (11.3 → 11.0 calls): the dropdown is one call
+now, but the other widgets still take most of the turns. In the first `iframe`
 round, one 0.3.0 run burned 1.46M tokens because `scroll` couldn't reach an element clipped inside a nested
 cross-origin frame. That round also had a fixture bug, so `iframe` was rerun for both tools. Every run is in [bench/results/hard_runs.jsonl](bench/results/hard_runs.jsonl).
 

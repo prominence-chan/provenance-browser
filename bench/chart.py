@@ -1,4 +1,4 @@
-"""Render assets/benchmarks.svg: tokens and tool calls per task, Provenance Browser vs Claude in Chrome.
+"""Render assets/benchmarks.svg: tokens and tool calls per run, Provenance Browser vs Claude in Chrome.
 
   python3 bench/chart.py [--tag T,...]     default: the published set (bench/run.py PUBLISHED)
 
@@ -11,8 +11,8 @@ OUT = os.path.join(os.path.dirname(HERE), "assets", "benchmarks.svg")
 PB, CIC = "#f07a1a", "#8a94a6"
 
 FIXED = [  # (suite, label, {cfg: (passed, runs, avg tokens, avg calls, avg secs)})
-    ("Public sites", "15 tasks", {"pb": (15, 15, 101144, 3.1, 20), "cic": (15, 15, 368917, 13.2, 39)}),
-    ("Capability gate", "33 tasks", {"pb": (33, 33, 136024, 4.6, 20), "cic": (33, 33, 355687, 13.8, 46)}),
+    ("Public sites", "5 tasks · 15 runs", {"pb": (15, 15, 101144, 3.1, 20), "cic": (15, 15, 368917, 13.2, 39)}),
+    ("Capability gate", "11 tasks · 33 runs", {"pb": (33, 33, 136024, 4.6, 20), "cic": (33, 33, 355687, 13.8, 46)}),
 ]
 
 
@@ -27,8 +27,27 @@ def measured(suite, title, tags=None):
             n = len(rs)
             out[c] = (sum(r["ok"] for r in rs), n, sum(r["tokens"] for r in rs) / n,
                       sum(r["tool_calls"] for r in rs) / n, sum(r["secs"] for r in rs) / n)
-    nruns = max(v[1] for v in out.values()) if out else 0  # runs per tool, so "tasks" counts every run
-    return (title, f"{nruns} tasks", out) if len(out) == 2 else None
+    ntasks = len({r["task"] for r in recs})
+    nruns = max(v[1] for v in out.values()) if out else 0  # runs per tool
+    return (title, f"{ntasks} tasks · {nruns} runs", out) if len(out) == 2 else None
+
+
+def icon_tag(x, y, size):
+    """assets/icon.png inlined as a data URI (GitHub's image proxy won't load external files inside an SVG)."""
+    import base64, io
+    path = os.path.join(os.path.dirname(HERE), "assets", "icon.png")
+    try:
+        from PIL import Image
+        im = Image.open(path).convert("RGBA")
+        im.thumbnail((size * 2, size * 2), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "PNG", optimize=True)
+        data = buf.getvalue()
+    except ImportError:
+        data = open(path, "rb").read()
+    b64 = base64.b64encode(data).decode()
+    return (f'<image x="{x}" y="{y}" width="{size}" height="{size}" '
+            f'href="data:image/png;base64,{b64}"/>')
 
 
 def svg(suites):
@@ -41,18 +60,19 @@ def svg(suites):
     f = 'font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"'
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" {f}>',
          f'<rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="12" fill="#ffffff" stroke="#e3e6eb"/>',
-         '<text x="28" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome'
+         icon_tag(28, 22, 44),
+         '<text x="84" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome'
          '</text>',
-         '<text x="28" y="60" font-size="12.5" fill="#6b7280">Same model (Claude Opus 5.5), same tasks, '
-         'averages per task run. Labels: pass rate.</text>',
+         '<text x="84" y="60" font-size="12.5" fill="#6b7280">Same model (Claude Opus 5.5), same tasks, '
+         'averages per run. Labels: runs passed.</text>',
          f'<rect x="{W - 290}" y="27" width="12" height="12" rx="2" fill="{PB}"/>',
          f'<text x="{W - 272}" y="38" font-size="12.5" fill="#1d2330">Provenance Browser</text>',
          f'<rect x="{W - 140}" y="27" width="12" height="12" rx="2" fill="{CIC}"/>',
          f'<text x="{W - 122}" y="38" font-size="12.5" fill="#1d2330">Claude in Chrome</text>',
          f'<text x="{x0}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">'
-         'TOKENS PER TASK</text>',
+         'TOKENS PER RUN</text>',
          f'<text x="{x1}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">'
-         'TOOL CALLS PER TASK</text>']
+         'TOOL CALLS PER RUN</text>']
     for i, (name, ntask, d) in enumerate(suites):
         y = top + i * gh
         o.append(f'<line x1="28" y1="{y}" x2="{W - 28}" y2="{y}" stroke="#eef0f3"/>')

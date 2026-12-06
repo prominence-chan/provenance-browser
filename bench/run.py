@@ -32,7 +32,9 @@ KEEP = ("time", "tag", "config", "task", "model", "ok", "tokens", "tok_in", "tok
 # The published numbers, per suite and config: (default tag, {task: tag override}). Hard suite: Provenance Browser
 # from "hard-0.3.1d" (this release; "hard-0.3.1" is the build before faster list scrolling, one-call custom dropdowns
 # and modal scoping, "hard-0.3.1b"/"c" partial dev runs of it; the 0.3.0 runs are tagged "hard" and "base-0.3.0", a
-# same-day rerun of 0.3.0). Claude in Chrome from "hard", except the iframe task, rerun for both tools as
+# same-day rerun of 0.3.0; "hard-0.3.1e" a 5-run rerun of debounce alone on this build, checking whether its extra
+# call was a regression: it wasn't, 197k tokens and 7.0 calls, level with 0.3.0's rerun, so it stays out of the
+# 3-runs-per-task published set). Claude in Chrome from "hard", except the iframe task, rerun for both tools as
 # "hard-iframe2" after a fixture fix. Every row stays in the log.
 PUBLISHED = {
     "hard": {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"})},
