@@ -2,8 +2,8 @@
 
   python3 bench/chart.py [--tag T,...]     default: the published set (bench/run.py PUBLISHED)
 
-The first two suites are fixed numbers from earlier runs (see README); the hard suite is read from
-bench/results/hard_runs.jsonl."""
+The first two suites are fixed numbers from earlier runs (see README); the hard and image-heavy suites are read from
+bench/results/{hard,image}_runs.jsonl. --tag filters the hard suite only."""
 import os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,10 +16,10 @@ FIXED = [  # (suite, label, {cfg: (passed, runs, avg tokens, avg calls, avg secs
 ]
 
 
-def hard(tags):
+def measured(suite, title, tags=None):
     sys.path.insert(0, HERE)
     import run
-    recs = run.load(tags)
+    recs = run.load(tags, suite)
     out = {}
     for c in ("pb", "cic"):
         rs = [r for r in recs if r["config"] == c]
@@ -28,7 +28,7 @@ def hard(tags):
             out[c] = (sum(r["ok"] for r in rs), n, sum(r["tokens"] for r in rs) / n,
                       sum(r["tool_calls"] for r in rs) / n, sum(r["secs"] for r in rs) / n)
     nruns = max(v[1] for v in out.values()) if out else 0  # runs per tool, so "tasks" counts every run
-    return ("Hard multi-step", f"{nruns} tasks", out) if len(out) == 2 else None
+    return (title, f"{nruns} tasks", out) if len(out) == 2 else None
 
 
 def svg(suites):
@@ -81,9 +81,9 @@ def svg(suites):
 def main(argv):
     tags = argv[argv.index("--tag") + 1].split(",") if "--tag" in argv else None
     suites = list(FIXED)
-    h = hard(tags)
-    if h:
-        suites.append(h)
+    for row in (measured("hard", "Hard multi-step", tags), measured("image", "Image-heavy")):
+        if row:
+            suites.append(row)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as fh:
         fh.write(svg(suites))

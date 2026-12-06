@@ -5,3 +5,8 @@ build/
 dist/
 .venv/
 .pytest_cache/
+
+# benchmark task fixtures are private (see bench/run.py); never commit them
+bench/*_tasks.py
+bench/selftest.py
+bench/private/
