@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m pyflakes src tests bench
+      - run: python -m unittest -v tests.test_unit tests.test_daemon tests.test_mcp
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - name: wheel ships SKILL.md and the extension
+        run: |
+          unzip -l dist/*.whl | grep -q "provenance_browser/SKILL.md"
+          unzip -l dist/*.whl | grep -q "provenance_browser/extension/manifest.json"
+          unzip -l dist/*.whl | grep -q "provenance_browser/extension/page.js"
