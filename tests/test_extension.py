@@ -1,0 +1,302 @@
+"""End-to-end tests for the chrome target: Playwright launches Chromium with the unpacked Provenance Browser Bridge
+(extension/) loaded, the extension pairs with a daemon over the localhost websocket, and commands run in the
+extension's own tab group against a local http.server page.
+Run: python3 -m unittest tests.test_extension -v   (temp state folder, ports 18799/18797)"""
+import json, os, re, shutil, socket, subprocess, sys, tempfile, time, unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_e2e import PAGES, TOOL, Quiet, clean_env, png_bytes  # noqa: E402
+
+import functools, http.server, threading  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXT = os.path.join(ROOT, "src", "provenance_browser", "extension")
+EXT_ID = "ebbjnbjjpokmglkojecfbcimhonelopi"
+PORT = 18799
+
+EXTRA = {
+    "user.html": "<!doctype html><title>User Tab</title><h1>the human's own tab</h1>",
+    "console2.html": """<!doctype html><title>Console2</title><button onclick="console.error('clicked error')">Log it</button>
+<button onclick="fetch('/nope.json')">Fetch it</button>""",
+}
+
+
+
+def ref_in(snap, pattern):
+    """Ref of the element matching `pattern` (like 'button "Click me"'), whether it's on its own line
+    (`e5 button "Click me"`, or a +/~ diff line) or inside a folded run (`… · e5 button Click me · …`)."""
+    m = re.search(r"^(?:[+~] )?((?:f\d+)?e\d+) " + pattern, snap, re.M)
+    if m:
+        return m.group(1)
+    p = re.fullmatch(r'(\w+) "(.+)"', pattern)
+    if p:
+        role = "" if p.group(1) in ("link", "clickable") else p.group(1) + " "
+        m = re.search(r"(?:^|· )((?:f\d+)?e\d+) " + role + p.group(2) + r"(?= ·| →| \[|$)", snap, re.M)
+        if m:
+            return m.group(1)
+    return None
+
+class ChromeExtension(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        cls.site = tempfile.mkdtemp(prefix="pb_site_")
+        for name, body in {**PAGES, **EXTRA}.items():
+            with open(os.path.join(cls.site, name), "w") as f:
+                f.write(body)
+        cls.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=cls.site))
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+        cls.home = tempfile.mkdtemp(prefix="pb_home_")
+        cls.env = clean_env(PROVENANCE_BROWSER_HOME=cls.home, PROVENANCE_BROWSER_IDLE="300",
+                            PROVENANCE_BROWSER_EXT_PORT=str(PORT))
+        out = subprocess.run([sys.executable, *TOOL, "pair"], env=cls.env, capture_output=True, text=True).stdout
+        cls.token = re.search(r"token[^:]*: (\S+)", out).group(1)
+        cls.profile = tempfile.mkdtemp(prefix="pb_chrome_")
+        cls.pw = sync_playwright().start()
+        cls.ctx = cls.pw.chromium.launch_persistent_context(
+            cls.profile, channel="chromium", headless=True, viewport={"width": 1200, "height": 800},
+            args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"])
+        sw = cls.ctx.service_workers[0] if cls.ctx.service_workers else cls.ctx.wait_for_event("serviceworker")
+        cls.sw = sw
+        assert EXT_ID in sw.url, sw.url
+        sw.evaluate(f"chrome.storage.local.set({{token: {json.dumps(cls.token)}, port: {PORT}}})")
+        # the human's own tab, outside the agent group
+        cls.user_page = cls.ctx.pages[0] if cls.ctx.pages else cls.ctx.new_page()
+        cls.user_page.goto(cls.base + "/user.html")
+
+    @classmethod
+    def tearDownClass(cls):
+        subprocess.run([sys.executable, *TOOL, "stop"], env=cls.env, capture_output=True, timeout=60)
+        try:
+            cls.ctx.close()
+            cls.pw.stop()
+        except Exception:
+            pass
+        cls.httpd.shutdown()
+        for d in (cls.site, cls.home, cls.profile):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def b(self, *args, ok=True):
+        r = subprocess.run([sys.executable, *TOOL, "--target", "chrome", *args], env=self.env, capture_output=True,
+                           text=True, timeout=120)
+        if ok:
+            self.assertEqual(r.returncode, 0, f"{args} failed:\n{r.stdout}\n{r.stderr}")
+        return r.stdout + r.stderr
+
+    def ref(self, snap, pattern):
+        r = ref_in(snap, pattern)
+        self.assertTrue(r, f"no element matching {pattern!r} in:\n{snap}")
+        return r
+
+    def test_01_open_in_group_and_snapshot(self):
+        out = self.b("open", self.base + "/index.html")
+        self.assertIn("Test Home", out)
+        self.assertRegex(out, r'e\d+ textbox "Search box"')
+        self.assertRegex(out, r'e\d+ textbox:password "Password" \[password\]')
+        tabs = self.b("tabs")
+        self.assertIn("Test Home", tabs)
+        self.assertNotIn("User Tab", tabs)  # the human's tab isn't the agent's
+        groups = self.sw.evaluate("chrome.tabGroups.query({title: 'Provenance'}).then(g => g.length)")
+        self.assertEqual(groups, 1)
+        status = subprocess.run([sys.executable, *TOOL, "status"], env=self.env, capture_output=True, text=True).stdout
+        self.assertIn("user's Chrome via extension", status)
+        self.assertIn("default target: chrome", status)
+
+    def test_02_click_type_select_diff(self):
+        self.b("open", self.base + "/index.html")
+        snap = self.b("snapshot")
+        out = self.b("click", self.ref(snap, 'button "Click me"'))
+        self.assertIn("+ text: clicked!", out)
+        out = self.b("type", self.ref(snap, 'textbox "Search box"'), "hello world", "--submit")
+        self.assertIn("sent:hello world", out)
+        self.assertIn("sent:hello world", self.b("text", "#out"))
+        out = self.b("select", self.ref(snap, 'combobox "Color"'), "Green")
+        self.assertIn("selected g", out)
+        self.assertEqual(self.b("eval", "document.getElementById('color').value").strip(), "g")
+        self.b("click", "text=Click me")
+        self.assertIn("Second Page", self.b("click", "text=Go second"))
+        self.assertIn("Test Home", self.b("back"))
+
+    def test_02b_find_targets_grep_and_link_wait(self):
+        self.b("open", self.base + "/article.html", "--no-snap")
+        g = self.b("text", "--grep", "elevation")
+        self.assertIn("5,895 m", g)
+        self.assertNotIn("Filler sentence", g)
+        self.b("open", self.base + "/index.html", "--no-snap")
+        out = self.b("batch", "type 'find=search box' 'yo' --submit", "click 'find=go second link'")
+        self.assertIn('(textbox "Search box")', out)
+        self.assertIn("→ tab", out)
+        self.assertIn("Second Page", out)
+        self.b("open", self.base + "/check.html", "--no-snap")
+        out = self.b("batch", "check 'find=agree terms'", "check 'find=newsletter'")
+        self.assertIn("checked e", out)
+        self.assertIn("already checked", out)
+        self.assertEqual(self.b("eval", "[c1.checked, c2.checked]").strip(), "[true, true]")
+
+    def test_03_guards(self):
+        self.b("open", self.base + "/index.html")
+        snap = self.b("snapshot")
+        out = self.b("type", self.ref(snap, r'textbox:password "Password"'), "hunter2", ok=False)
+        self.assertIn("password field", out)
+        self.assertEqual(self.b("eval", "document.getElementById('pw').value").strip(), "")
+        self.assertIn("refused", self.b("open", "chrome://settings", ok=False))
+        self.assertIn("refused", self.b("open", f"chrome-extension://{EXT_ID}/popup.html", ok=False))
+        self.assertIn("CAPTCHA", self.b("open", self.base + "/captcha.html"))
+        self.assertIn("own browser only", self.b("cookies", "export", ok=False))
+
+    def test_04_screenshots(self):
+        self.b("open", self.base + "/index.html")
+        out = self.b("screenshot")
+        m = re.search(r"^(\S+\.jpg) \((\d+)x(\d+) jpeg, ~\d+ image tokens\)", out)
+        self.assertTrue(m, out)
+        self.assertLessEqual(max(int(m.group(2)), int(m.group(3))), 1024)
+        self.assertIn("(200x100 jpeg", self.b("screenshot", "--region", "0,0,200,100"))
+        self.assertRegex(self.b("screenshot", "--marks", "--scale", "0.5"), r"\d+ refs marked")
+        self.assertEqual(self.b("eval", "document.querySelectorAll('[data-bpy-ui=marks]').length").strip(), "0")
+
+    def test_05_find_batch_upload(self):
+        self.b("open", self.base + "/long.html")
+        hits = self.b("find", "button 150")
+        ref = self.ref(hits, 'button "Button 150"')
+        self.assertIn("clicked", self.b("click", ref))
+        self.b("open", self.base + "/index.html")
+        box = self.ref(self.b("snapshot"), 'textbox "Search box"')
+        out = self.b("batch", f"type {box} 'hi there' --submit", "click 'text=Click me'")
+        self.assertIn("2. clicked text=Click me", out)
+        self.assertIn("+ text: clicked!", out)
+        path = os.path.join(self.home, "pic.png")
+        with open(path, "wb") as f:
+            f.write(png_bytes())
+        snap = self.b("snapshot", "--all")
+        self.b("upload", self.ref(snap, 'file "Attachment"'), path)
+        self.assertIn("file:pic.png", self.b("text", "#out"))
+
+    def test_06_console_network(self):
+        self.b("open", self.base + "/console2.html")
+        self.b("console")  # starts capturing
+        snap = self.b("snapshot")
+        self.b("click", self.ref(snap, 'button "Log it"'))
+        self.b("click", self.ref(snap, 'button "Fetch it"'))
+        time.sleep(0.5)
+        self.assertIn("[error] clicked error", self.b("console", "--errors"))
+        self.assertRegex(self.b("network", "--failed"), r"GET 404 \w+ \S*/nope.json")
+
+    def test_07_popup_tab_joins_group(self):
+        self.b("open", self.base + "/index.html")
+        snap = self.b("snapshot")
+        out = self.b("click", self.ref(snap, 'link "Popup second"'))
+        self.assertIn("opened new tab", out)
+        self.assertIn("Second Page", self.b("tabs"))
+        self.b("close")
+
+    def test_08_wrong_token_and_origin_refused(self):
+        s = socket.create_connection(("127.0.0.1", PORT))
+        s.sendall(b"GET /ext HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+                  b"Origin: https://evil.example\r\n\r\n")
+        self.assertIn(b"403", s.recv(100))
+        s.close()
+        self.sw.evaluate("chrome.storage.local.set({token: 'wrong-token'})")
+        time.sleep(1.5)
+        st = self.sw.evaluate("new Promise(r => chrome.runtime.onMessage.hasListeners() && "
+                              "chrome.storage.local.get('token').then(() => r(true)))")
+        self.assertTrue(st)
+        out = subprocess.run([sys.executable, *TOOL, "status"], env=self.env, capture_output=True, text=True).stdout
+        self.assertIn("chrome extension: not connected", out)
+        self.sw.evaluate(f"chrome.storage.local.set({{token: {json.dumps(self.token)}}})")
+        end = time.time() + 15
+        while time.time() < end:
+            out = subprocess.run([sys.executable, *TOOL, "status"], env=self.env, capture_output=True,
+                                 text=True).stdout
+            if "user's Chrome via extension" in out:
+                break
+            time.sleep(0.5)
+        self.assertIn("user's Chrome via extension", out)
+
+    def test_09_hard_page(self):
+        out = self.b("open", self.base + "/hard.html")
+        si, sb = self.ref(out, 'textbox "Shadow input"'), self.ref(out, 'button "Shadow go"')
+        self.assertIn("shadow:yo", self.b("batch", f"type {si} yo", f"click {sb}"))
+        self.assertRegex(out, r"vision \(canvas 300x150 isn't in the text.*\): \S+\.jpg \(\d+x\d+ jpeg")
+        card = self.ref(out, 'draggable "Card A"')
+        self.assertIn('now under "Right"', self.b("drag", card, "text=Right"))  # HTML5 drag-and-drop by events
+        self.assertIn("dropped in c2", self.b("text", "#log"))
+        x, y = json.loads(self.b("eval", "(() => { const r = document.querySelector('.q1').getBoundingClientRect(); "
+                                         "return [r.x + r.width / 2, r.y + r.height / 2]; })()"))
+        self.assertIn("button", self.b("click", f"@{x:.0f},{y:.0f}", "--css"))
+        self.assertIn("alpha icon", self.b("text", "#log"))
+        out = self.b("open", self.base + "/overlay.html")
+        err = self.b("click", self.ref(out, 'button "Do it"'), ok=False)
+        self.assertRegex(err, r'covered by div#ov .*its controls: e\d+ button "Got it"')
+
+
+def ws_frame(obj):
+    """A masked client->server websocket text frame."""
+    data = json.dumps(obj).encode()
+    mask = os.urandom(4)
+    head = bytes([0x81]) + (bytes([0x80 | len(data)]) if len(data) < 126 else bytes([0x80 | 126]) +
+                            len(data).to_bytes(2, "big"))
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+
+class Pairing(unittest.TestCase):
+    """`setup chrome`: the extension (no token) gets the token only after Approve on its own page, once."""
+    PORT = 18797
+
+    def test_zero_paste_pairing(self):
+        from playwright.sync_api import sync_playwright
+        home, profile = tempfile.mkdtemp(prefix="pb_home_"), tempfile.mkdtemp(prefix="pb_chrome_")
+        env = clean_env(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_IDLE="120",
+                        PROVENANCE_BROWSER_EXT_PORT=str(self.PORT))
+        pw = sync_playwright().start()
+        ctx = pw.chromium.launch_persistent_context(profile, channel="chromium", headless=True,
+                                                    args=[f"--disable-extensions-except={EXT}",
+                                                          f"--load-extension={EXT}"])
+        try:
+            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+            sw.evaluate(f"chrome.storage.local.set({{port: {self.PORT}}})")
+            out = subprocess.run([sys.executable, *TOOL, "setup", "chrome", "--no-open", "--no-wait", "--wait", "90"], env=env,
+                                 capture_output=True, text=True, timeout=60).stdout
+            code = re.search(r"check the code is (\d{4})", out).group(1)
+            self.assertIn("Load unpacked", out)
+            page, end = None, time.time() + 30
+            while time.time() < end and page is None:  # the extension opens its approval page by itself
+                page = next((p for p in ctx.pages if p.url.endswith("popup.html#pair")), None)
+                sw.evaluate("0")  # lets Playwright process its events (new pages)
+                time.sleep(0.3)
+            self.assertIsNotNone(page, "no approval tab opened")
+            page.wait_for_function(f"document.getElementById('code').textContent === '{code}'", timeout=10000)
+            page.click("#approve")
+            st, end = "", time.time() + 20
+            while time.time() < end and "user's Chrome via extension" not in st:
+                st = subprocess.run([sys.executable, *TOOL, "status"], env=env, capture_output=True, text=True).stdout
+                time.sleep(0.5)
+            self.assertIn("user's Chrome via extension", st)
+            tok = json.load(open(os.path.join(home, "pair.json")))["token"]
+            self.assertEqual(sw.evaluate("chrome.storage.local.get('token').then(c => c.token)"), tok)
+            # the window was one-time: another client asking to pair now is turned away
+            s = socket.create_connection(("127.0.0.1", self.PORT))
+            s.sendall(b"GET /ext HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+                      b"Origin: chrome-extension://" + EXT_ID.encode() + b"\r\n\r\n")
+            s.settimeout(5)
+            self.assertIn(b"101", s.recv(200))
+            s.sendall(ws_frame({"type": "hello", "cnonce": "x", "pair": True}))
+            reply = s.recv(500)
+            self.assertIn(b"denied", reply)
+            self.assertNotIn(tok.encode(), reply)
+            s.close()
+        finally:
+            subprocess.run([sys.executable, *TOOL, "stop"], env=env, capture_output=True, timeout=60)
+            try:
+                ctx.close()
+                pw.stop()
+            except Exception:
+                pass
+            shutil.rmtree(home, ignore_errors=True)
+            shutil.rmtree(profile, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

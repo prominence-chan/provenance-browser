@@ -1,0 +1,752 @@
+"""The user's own Chrome, through the companion extension: a stdlib websocket server on 127.0.0.1 that the
+extension connects to, a mutual HMAC challenge (the pairing token never crosses the socket), zero-paste pairing
+while `setup chrome` waits, and the ChromeTarget that runs commands only in the agent's own tab group."""
+import base64, hashlib, json, os, re, secrets, socket, struct, threading, time, urllib.parse
+
+from . import config as cfg
+from .actions import Target, covered_msg, key_events, refuse_sensitive
+from .pairing import hm, load_pair_window, read_pair, save_pair_window, write_pair
+from .util import UserError, check_files, clip, normalize_url
+from .vision import POINT_RE
+
+
+def chrome_allowed(url):
+    if not url or url == "about:blank":
+        return True
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https"):
+        return False
+    if u.hostname == "chromewebstore.google.com" or (u.hostname == "chrome.google.com"
+                                                     and u.path.startswith("/webstore")):
+        return False
+    return True
+
+
+class ChromeTarget(Target):
+    kind = "chrome"
+
+    def __init__(self, bridge):
+        super().__init__()
+        self.bridge = bridge
+        self.ids, self.cids = {}, {}  # chrome tab id <-> short tab id
+        self.next_id = 1
+        self.current = None
+        self.saved = []
+        self.dl_lines = []
+        self.urls = {}  # pid -> last known url
+
+    def ext(self, op, timeout=30, **params):
+        params = {k: v for k, v in params.items() if v is not None}
+        try:
+            result, events = self.bridge.call(op, params, timeout)
+        except UserError as e:
+            msg = str(e)
+            if re.match(r"no tab \d+|tab \d+ isn't in the", msg) and "tabId" in params:
+                pid = self.ids.get(params["tabId"])
+                if pid is not None:
+                    self._drop(pid)
+                raise UserError(f"tab {pid} is gone or was taken out of the {cfg.GROUP} group (see `tabs`)")
+            raise
+        for cid in (events or {}).get("newTabs", []):
+            self.new_tabs.append(self._pid(cid))
+        for d in (events or {}).get("downloads", []):
+            self.saved.append(d["filename"])
+            self.dl_lines.append(f"downloaded: {d['filename']} ({d.get('bytes', 0)} bytes)")
+        return result
+
+    def _pid(self, cid):
+        if cid not in self.ids:
+            self.ids[cid], self.cids[self.next_id] = self.next_id, cid
+            self.next_id += 1
+        return self.ids[cid]
+
+    def _drop(self, pid):
+        cid = self.cids.pop(pid, None)
+        self.ids.pop(cid, None)
+        self.forget(pid)
+        if self.current == pid:
+            self.current = None
+
+    def sync(self):
+        tabs = self.ext("tabs")
+        live = {t["id"] for t in tabs}
+        for cid in [c for c in self.ids if c not in live]:
+            self._drop(self.ids[cid])
+        out = []
+        for t in tabs:
+            pid = self._pid(t["id"])
+            self.urls[pid] = t["url"]
+            out.append((pid, t))
+        return sorted(out)
+
+    def live_pids(self):
+        return self.cids
+
+    def pid_for(self, opts, need=True):
+        tab = opts.get("tab")
+        if tab is not None:
+            pid = int(tab)
+            if pid not in self.cids:
+                self.sync()
+            if pid not in self.cids:
+                raise UserError(f"no tab {tab} (see `tabs`)")
+            return pid
+        if self.current in self.cids:
+            return self.current
+        tabs = self.sync()
+        if tabs:
+            self.current = tabs[-1][0]
+            return self.current
+        if not need:
+            return None
+        raise UserError(f"no agent tab in the user's Chrome yet: `open <url>` first (it opens in the {cfg.GROUP} tab group)")
+
+    def cid(self, pid):
+        return self.cids[pid]
+
+    def head(self, pid):
+        t = self.ext("tab", tabId=self.cid(pid))
+        self.urls[pid] = t["url"]
+        return f"tab {pid} · {clip(t['title'] or '(no title)', 80)} · {clip(t['url'], 160)}"
+
+    def url_of(self, pid):
+        try:
+            t = self.ext("tab", tabId=self.cid(pid))
+            self.urls[pid] = t["url"]
+            return t["url"]
+        except UserError:
+            return self.urls.get(pid, "")
+
+    def frames_call(self, pid, fn, arg=None):
+        res = self.ext("frames", tabId=self.cid(pid), fn=fn, arg=arg)
+        return [(r["frameId"], r.get("url", ""), r["frameId"] == 0, r["result"]) for r in res]
+
+    def frame_call(self, pid, fkey, fn, arg=None):
+        res = self.ext("frames", tabId=self.cid(pid), fn=fn, arg=arg, frameIds=[fkey])
+        if not res:
+            raise UserError("that frame is gone: run `snapshot` again")
+        return res[0]["result"]
+
+    def main_key(self, pid):
+        return 0
+
+    def cdp(self, pid, method, params=None):
+        return self.ext("cdp", tabId=self.cid(pid), method=method, params=params or {})
+
+    def settle(self, pid, secs=8.0):
+        if pid in self.cids:
+            self.ext("settle", tabId=self.cid(pid), ms=int(secs * 1000), timeout=secs + 10)
+
+    def get_logs(self, pid, kind, clear):
+        r = self.ext("logs", tabId=self.cid(pid), kind=kind, clear=clear)
+        note = ""
+        if not r["attached"]:
+            self.ext("watch", tabId=self.cid(pid))
+            note = "(started capturing now; `reload` to catch what happens while the page loads)"
+        return r["entries"], note
+
+    def mac(self):
+        return "Macintosh" in (self.bridge.info.get("ua") or "")
+
+    def keys(self, pid, chord):
+        for ev in key_events(chord, self.mac()):
+            self.cdp(pid, "Input.dispatchKeyEvent", ev)
+
+    def press_key(self, pid, chord):
+        self.keys(pid, chord)
+
+    def mouse_click(self, pid, x, y, button="left", count=1):
+        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        for n in range(1, count + 1):
+            for t in ("mousePressed", "mouseReleased"):
+                self.cdp(pid, "Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": button,
+                                                           "clickCount": n})
+
+    def mouse_move(self, pid, x, y):
+        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+
+    def insert_text(self, pid, text):
+        self.cdp(pid, "Input.insertText", {"text": text})
+
+    def drag_impl(self, pid, a, b, src=None, dst=None):
+        if src:  # HTML5 drag-and-drop can't be started by debugger mouse events here: dispatch its events
+            arg = {"ref": src["local"]}
+            arg.update({"toRef": dst["local"]} if dst else {"x": b[0], "y": b[1]})
+            r = self.frame_call(pid, src["fkey"], "dragHtml5", arg)
+            if r and r.get("html5"):
+                return
+        ev = lambda t, x, y, **k: self.cdp(pid, "Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, **k})
+        ev("mouseMoved", *a)
+        ev("mousePressed", *a, button="left", clickCount=1, buttons=1)
+        for i in range(1, 15):
+            f = i / 14
+            ev("mouseMoved", a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, button="left", buttons=1)
+            time.sleep(0.015)
+        ev("mouseReleased", *b, button="left", clickCount=1, buttons=0)
+
+    def run(self, cmd, args, opts):
+        fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
+        if fn is None:
+            raise UserError(f"unknown command {cmd!r} (run {cfg.PROG} with no args for usage)")
+        self.new_tabs.clear()
+        self.dl_lines = []
+        out = self.guarded(cmd, fn, args, opts)
+        extra = []
+        new = [p for p in self.new_tabs if p in self.cids]
+        if new and cmd not in ("open", "tab", "login"):
+            self.current = new[-1]
+            self.settle(new[-1], 5)
+            extra.append("opened new tab → " + self.head(new[-1]))
+        extra += self.dl_lines
+        return "\n".join(x for x in [out, *extra] if x)
+
+    # --- commands
+    def cmd_status(self, args, opts):
+        tabs = self.sync()
+        cur = self.pid_for(opts, need=False)
+        return (f"user's Chrome via extension v{self.bridge.info.get('version', '?')}: {len(tabs)} agent tab(s) in "
+                f"the {cfg.GROUP} group" + (f", current: {self.head(cur)}" if cur else ""))
+
+    def cmd_open(self, args, opts):
+        if not args:
+            raise UserError("usage: open <url> [--new-tab]")
+        url = normalize_url(args[0])
+        if not chrome_allowed(url):
+            raise UserError(f"refused in the user's Chrome: {clip(url, 80)} (only http(s) pages)")
+        new = opts.get("new-tab") or opts.get("new_tab")
+        pid = None if new else self.pid_for(opts, need=False)
+        t = self.ext("open", timeout=max(45.0, float(opts.get("timeout") or 0) + 15), url=url,
+                     newTab=bool(new or pid is None), tabId=self.cid(pid) if pid else None)
+        pid = self._pid(t["id"])
+        self.current = pid
+        self.urls[pid] = t["url"]
+        return self._landed(pid, opts)
+
+    def _landed(self, pid, opts):
+        self.views.pop(pid, None)
+        if opts.get("no-snap") or opts.get("quiet"):
+            self.baseline(pid)
+            note = self.challenge(pid)
+            return "\n".join([self.head(pid)] + ([note] if note else []))
+        return "\n".join(self.update(pid))
+
+    def cmd_tabs(self, args, opts):
+        tabs = self.sync()
+        if not tabs:
+            return f"no agent tabs (the {cfg.GROUP} group is empty): `open <url>`"
+        cur = self.pid_for(opts, need=False)
+        return "\n".join(("* " if pid == cur else "  ") + f"tab {pid} · {clip(t['title'] or '(no title)', 80)} · "
+                         f"{clip(t['url'], 160)}" for pid, t in tabs)
+
+    def cmd_tab(self, args, opts):
+        if not args:
+            return self.cmd_tabs(args, opts)
+        pid = self.pid_for({"tab": args[0]})
+        self.current = pid
+        if opts.get("show"):
+            self.ext("activate", tabId=self.cid(pid))
+        return self.head(pid)
+
+    def cmd_close(self, args, opts):
+        pid = self.pid_for({"tab": args[0]} if args else opts)
+        self.ext("close", tabId=self.cid(pid))
+        self._drop(pid)
+        cur = self.pid_for({}, need=False)
+        return f"closed tab {pid}" + (f"; current: {self.head(cur)}" if cur else "; no agent tabs left")
+
+    def _point(self, pid, info, desc, opts):
+        p = self.frame_call(pid, info["fkey"], "point", info["local"])
+        if not p:
+            raise UserError(f"{desc} is gone: run `snapshot` again")
+        if p.get("covered") and not opts.get("force"):
+            raise UserError(covered_msg(desc, p, self.refs, pid, info["fkey"], info.get("doc")))
+        return p
+
+    def cmd_click(self, args, opts):
+        if not args:
+            raise UserError('usage: click <ref|css|"text=..."|@x,y>')
+        if POINT_RE.fullmatch(args[0].strip()):
+            return self.at_point(args, opts, "click")
+        pid = self.pid_for(opts)
+        info, desc = self.target_ref(pid, args[0])
+        before = self.urls.get(pid, "")
+        try:
+            href = "" if opts.get("right") else self.frame_call(pid, info["fkey"], "navHref", info["local"]) or ""
+        except Exception:
+            href = ""
+        if info["fkey"] == 0:
+            p = self._point(pid, info, desc, opts)
+            button = "right" if opts.get("right") else "left"
+            base = {"x": p["x"], "y": p["y"], "button": button}
+            self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": p["x"], "y": p["y"]})
+            for n in ((1, 2) if opts.get("double") else (1,)):
+                self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mousePressed", "clickCount": n})
+                self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mouseReleased", "clickCount": n})
+        else:
+            if not self.frame_call(pid, info["fkey"], "click", {"ref": info["local"], "right": bool(opts.get("right")),
+                                                                "double": bool(opts.get("double"))}):
+                raise UserError(f"{desc} is gone: run `snapshot` again")
+        return self.after(pid, before, f"clicked {desc}", opts, href=href)
+
+    def cmd_hover(self, args, opts):
+        if not args:
+            raise UserError("usage: hover <ref|@x,y>")
+        if POINT_RE.fullmatch(args[0].strip()):
+            return self.at_point(args, opts, "hover")
+        pid = self.pid_for(opts)
+        info, desc = self.target_ref(pid, args[0])
+        if info["fkey"] != 0:
+            raise UserError("hover works on main-frame elements in the user's Chrome")
+        p = self._point(pid, info, desc, {"force": True})
+        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": p["x"], "y": p["y"]})
+        return self.after(pid, self.urls.get(pid, ""), f"hovering {desc}", opts)
+
+    def cmd_type(self, args, opts):
+        if len(args) < 2:
+            raise UserError('usage: type <ref|css> "<text>" [--submit] [--append]')
+        if POINT_RE.fullmatch(args[0].strip()):
+            return self.at_point(args, opts, "type")
+        pid = self.pid_for(opts)
+        info, desc = self.target_ref(pid, args[0])
+        text = args[1]
+        refuse_sensitive(desc, self.frame_call(pid, info["fkey"], "sensitive", info["local"]), opts)
+        before = self.urls.get(pid, "")
+        f = self.frame_call(pid, info["fkey"], "focus", {"ref": info["local"], "append": bool(opts.get("append"))})
+        if not f:
+            raise UserError(f"{desc} is gone: run `snapshot` again")
+        if f.get("active"):
+            if text:
+                self.cdp(pid, "Input.insertText", {"text": text})
+            elif not opts.get("append"):
+                self.keys(pid, "Backspace")
+        else:
+            self.frame_call(pid, info["fkey"], "fill", {"ref": info["local"], "text": text,
+                                                        "append": bool(opts.get("append"))})
+        what = f"typed {len(text)} chars into {desc}"
+        if opts.get("submit"):
+            self.keys(pid, "Enter")
+            what += " + Enter"
+        return self.after(pid, before, what, opts)
+
+    def cmd_press(self, args, opts):
+        if not args:
+            raise UserError("usage: press <key> [ref]")
+        pid = self.pid_for(opts)
+        before = self.urls.get(pid, "")
+        what = f"pressed {args[0]}"
+        if len(args) > 1:
+            info, desc = self.target_ref(pid, args[1])
+            self.frame_call(pid, info["fkey"], "focus", {"ref": info["local"], "append": True})
+            what += f" on {desc}"
+        self.keys(pid, args[0])
+        return self.after(pid, before, what, opts)
+
+    def cmd_select(self, args, opts):
+        if len(args) < 2:
+            raise UserError("usage: select <ref> <value|label>")
+        pid = self.pid_for(opts)
+        info, desc = self.target_ref(pid, args[0])
+        r = self.frame_call(pid, info["fkey"], "select", {"ref": info["local"], "values": args[1:]})
+        if not r:
+            raise UserError(f"{desc} is gone: run `snapshot` again")
+        if r.get("error"):
+            raise UserError(f"{desc}: {r['error']}")
+        return self.after(pid, self.urls.get(pid, ""), f"selected {', '.join(r['selected'])} in {desc}", opts)
+
+    def cmd_scroll(self, args, opts):
+        pid = self.pid_for(opts)
+        where = args[0] if args else "down"
+        if opts.get("until"):
+            what = self.scroll_until(pid, str(opts["until"]), opts)
+            return "\n".join([what] + self.update(pid))
+        if where in ("down", "up", "top", "bottom"):
+            y, h = self.frame_call(pid, 0, "scroll", {"where": where, "px": int(opts.get("px") or 0)})
+        else:
+            info, desc = self.target_ref(pid, where)
+            r = self.frame_call(pid, info["fkey"], "scroll", {"ref": info["local"]})
+            if not r:
+                raise UserError(f"{desc} is gone: run `snapshot` again")
+            y, h = r
+        time.sleep(0.3)
+        what = f"scrolled {where}: {round(100 * y / h) if h else 100}% down"
+        if opts.get("quiet") or opts.get("no-snap"):
+            return what + " (snapshot again for new elements)"
+        return "\n".join([what] + self.update(pid))
+
+    def cmd_upload(self, args, opts):
+        if len(args) < 2:
+            raise UserError("usage: upload <ref> <file> [<file> ...]")
+        files = check_files(args[1:])
+        pid = self.pid_for(opts)
+        info, desc = self.target_ref(pid, args[0])
+        if info["fkey"] != 0:
+            raise UserError("upload works on main-frame file inputs in the user's Chrome")
+        r = self.cdp(pid, "Runtime.evaluate", {"expression": f'document.querySelector(\'[data-bref="{info["local"]}"]\')'})
+        obj = (r.get("result") or {}).get("objectId")
+        if not obj or "input" not in (r["result"].get("description") or "").lower():
+            raise UserError(f"{desc} isn't a file input (snapshot shows file inputs as `file`)")
+        self.cdp(pid, "DOM.setFileInputFiles", {"files": files, "objectId": obj})
+        return f"attached {', '.join(os.path.basename(f) for f in files)} to {desc}"
+
+    def cmd_wait(self, args, opts):
+        if not args:
+            raise UserError('usage: wait <ms|css|"text=...">')
+        pid = self.pid_for(opts)
+        what = args[0].strip()
+        t = float(opts.get("timeout") or cfg.DEFAULT_TIMEOUT)
+        if re.fullmatch(r"\d+(\.\d+)?", what):
+            time.sleep(min(float(what), 120000) / 1000)
+            return f"waited {what} ms"
+        if what.startswith("text="):
+            q = {"text": what[5:].strip('"')}
+        elif re.search(r"[#.\[\]>:=]", what) or re.fullmatch(r"[a-z][a-z0-9-]*", what):
+            q = {"css": what}
+        else:
+            q = {"text": what}
+        end = time.time() + t
+        while time.time() < end:
+            res = self.frames_call(pid, "exists", q)
+            if any(r is True for _, _, _, r in res):
+                return f"found {what}"
+            bad = [r for _, _, _, r in res if isinstance(r, dict) and r.get("error")]
+            if bad:
+                raise UserError(f"bad selector {what!r}: {clip(bad[0]['error'], 200)}")
+            time.sleep(0.25)
+        raise UserError(f"still not there after {t:g}s: {what}")
+
+    def cmd_eval(self, args, opts):
+        if not args:
+            raise UserError('usage: eval "<js>"')
+        pid = self.pid_for(opts)
+        js = args[0]
+        params = {"returnByValue": True, "awaitPromise": True, "userGesture": True}
+        r = self.cdp(pid, "Runtime.evaluate", {**params, "expression": js})
+        exc = r.get("exceptionDetails")
+        if exc and re.search(r"SyntaxError|Illegal return", json.dumps(exc)):
+            r = self.cdp(pid, "Runtime.evaluate", {**params, "expression": f"(() => {{ {js} }})()"})
+            exc = r.get("exceptionDetails")
+        if exc:
+            d = (exc.get("exception") or {}).get("description") or exc.get("text") or "error"
+            raise UserError("js error: " + clip(d.split("\n")[0], 400))
+        res = r.get("result") or {}
+        val = res.get("value", res.get("description", res.get("type")))
+        out = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False, default=str)
+        return clip(out, int(opts.get("max") or 6000))
+
+    def _nav(self, opts, how):
+        pid = self.pid_for(opts)
+        t = self.ext("nav", tabId=self.cid(pid), how=how, timeout=35)
+        self.urls[pid] = t["url"]
+        return self._landed(pid, opts)
+
+    def cmd_back(self, args, opts):
+        return self._nav(opts, "back")
+
+    def cmd_forward(self, args, opts):
+        return self._nav(opts, "forward")
+
+    def cmd_reload(self, args, opts):
+        return self._nav(opts, "reload")
+
+    def cmd_download(self, args, opts):
+        if not args:
+            raise UserError("usage: download <ref|url>")
+        target = args[0]
+        if re.match(r"^https?://", target):
+            r = self.ext("download", url=target, timeout=150)
+            self.saved.append(r["filename"])
+            return f"downloaded: {r['filename']} ({r.get('bytes', 0)} bytes)"
+        pid = self.pid_for(opts)
+        self.cmd_click([target], {**opts, "quiet": True})
+        end = time.time() + max(30.0, float(opts.get("timeout") or 0))
+        while time.time() < end and not self.dl_lines:
+            time.sleep(0.5)
+            self.ext("tab", tabId=self.cid(pid))  # replies carry finished downloads
+        if not self.dl_lines:
+            raise UserError("clicked, but no download finished in time (`downloads` lists what arrived)")
+        out, self.dl_lines = "\n".join(self.dl_lines), []
+        return out
+
+    def cmd_downloads(self, args, opts):
+        return "\n".join(self.saved[-20:]) or "no downloads by the agent yet (they go to the user's Downloads folder)"
+
+    def cmd_cookies(self, args, opts):
+        raise UserError("cookies is for the own browser only (--target own); the user's Chrome already has their "
+                        "logins and the extension never reads cookies")
+
+    def cmd_login(self, args, opts):
+        if not args:
+            raise UserError("usage: login <url>")
+        out = self.cmd_open(args, {**opts, "new-tab": True, "no-snap": True})
+        pid = self.current
+        self.ext("activate", tabId=self.cid(pid))
+        return (f"{out}\nopened in the user's own Chrome (tab {pid}, now in front). If they aren't signed in "
+                "there already, ask them to sign in in that tab; then carry on in it.")
+
+
+# ---------------------------------------------------------------- extension bridge (stdlib websocket server)
+
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+class WSConn:
+    def __init__(self, sock, buf=b""):
+        self.s, self.buf, self.wlock = sock, bytearray(buf), threading.Lock()
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.s.recv(max(65536, n - len(self.buf)))
+            if not chunk:
+                raise EOFError
+            self.buf += chunk
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+    def recv(self):
+        """The next text message, or None when the peer closes."""
+        msg = bytearray()
+        while True:
+            b1, b2 = self._read(2)
+            fin, op, n = b1 & 0x80, b1 & 0x0F, b2 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            if n > 64 * 1024 * 1024 or not b2 & 0x80:  # clients must mask; cap message size
+                raise EOFError
+            mask = self._read(4)
+            data = self._read(n)
+            if n:
+                k = (mask * (n // 4 + 1))[:n]
+                data = (int.from_bytes(data, "big") ^ int.from_bytes(k, "big")).to_bytes(n, "big")
+            if op == 8:
+                try:
+                    self._send(0x88, b"")
+                except OSError:
+                    pass
+                return None
+            if op == 9:
+                self._send(0x8A, data)
+                continue
+            if op == 10:
+                continue
+            msg += data
+            if fin:
+                return msg.decode("utf-8", "replace")
+
+    def _send(self, b1, data):
+        n = len(data)
+        hdr = bytes([b1]) + (bytes([n]) if n < 126 else bytes([126]) + struct.pack(">H", n) if n < 65536
+                             else bytes([127]) + struct.pack(">Q", n))
+        with self.wlock:
+            self.s.sendall(hdr + data)
+
+    def send(self, obj):
+        self._send(0x81, json.dumps(obj).encode())
+
+    def close(self):
+        try:
+            self._send(0x88, b"")
+        except OSError:
+            pass
+        try:
+            self.s.close()
+        except OSError:
+            pass
+
+
+class ExtBridge:
+    def __init__(self, port):
+        self.port, self.conn, self.info, self.error = port, None, {}, ""
+        self.lock = threading.Lock()
+        self.pending, self.seq = {}, 0
+        self.stopped_by_user = ""
+        # {"code", "until"} while `setup chrome` waits for the extension (one-time); kept in a file so a daemon
+        # restarted for newer code mid-setup keeps the window the human is about to approve
+        self.pair_window = load_pair_window()
+        self.paired_note = ""
+        self.knocked = 0.0  # last time an unpaired extension connected while no pairing window was open
+        self.origins = {f"chrome-extension://{i}" for i in (cfg.EXT_ID, cfg.STORE_ID) if i} | {
+            o.strip() for o in cfg.EXTRA_ORIGINS.split(",") if o.strip()}
+        self.sock = None
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(8)
+            self.sock = s
+            threading.Thread(target=self._accept, daemon=True).start()
+        except OSError as e:
+            self.error = f"port {port} unavailable ({e.strerror or e})"
+
+    def connected(self):
+        return self.conn is not None
+
+    def _accept(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def _handshake(self, c):
+        c.settimeout(10)
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = c.recv(4096)
+            if not chunk or len(data) > 16384:
+                return None
+            data += chunk
+        head, _, rest = data.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        h = {}
+        for line in lines[1:]:
+            k, _, v = line.partition(":")
+            h[k.strip().lower()] = v.strip()
+        if (not lines[0].startswith("GET /ext ") or h.get("upgrade", "").lower() != "websocket"
+                or "sec-websocket-key" not in h or h.get("origin", "") not in self.origins):
+            c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return None
+        accept = base64.b64encode(hashlib.sha1((h["sec-websocket-key"] + WS_GUID).encode()).digest()).decode()
+        c.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+        return WSConn(c, rest)
+
+    def _serve(self, c):
+        ws = None
+        try:
+            ws = self._handshake(c)
+            if ws is None:
+                c.close()
+                return
+            hello = json.loads(ws.recv() or "{}")
+            token = read_pair().get("token")
+            if hello.get("type") != "hello":
+                ws.close()
+                return
+            if hello.get("pair") or not token:  # an extension without a token: pairing, if `setup` is waiting
+                self._pair(ws, c, token)
+                return
+            snonce = secrets.token_hex(16)
+            ws.send({"type": "challenge", "snonce": snonce, "proof": hm(token, "server:" + str(hello.get("cnonce"))),
+                     "pairing": self.pairing_open(), "setup": cfg.setup_cmd()})
+            auth = json.loads(ws.recv() or "{}")
+            if auth.get("type") == "pair_request":  # it holds an old token and `setup` is waiting
+                self._pair(ws, c, token)
+                return
+            if auth.get("type") != "auth" or not secrets.compare_digest(str(auth.get("proof", "")),
+                                                                        hm(token, "client:" + snonce)):
+                ws.send({"type": "denied", "why": f"wrong token: run `{cfg.setup_cmd()}` and approve in the extension",
+                         "setup": cfg.setup_cmd()})
+                ws.close()
+                return
+            ws.send({"type": "ready", "group": cfg.GROUP, "setup": cfg.setup_cmd()})
+            with self.lock:
+                old, self.conn = self.conn, ws
+                self.info = {"version": auth.get("version") or hello.get("version"), "ua": auth.get("ua", ""),
+                             "since": time.time()}
+                self.stopped_by_user = ""
+            if old is not None:
+                old.close()
+            p = read_pair()
+            if p.get("token") == token:
+                write_pair({**p, "last_seen": time.time()})
+            c.settimeout(120)  # the extension pings every 20 s
+            while True:
+                raw = ws.recv()
+                if raw is None:
+                    break
+                msg = json.loads(raw)
+                if msg.get("type") == "res":
+                    with self.lock:
+                        slot = self.pending.get(msg.get("id"))
+                    if slot is not None:
+                        slot["res"] = msg
+                        slot["ev"].set()
+                elif msg.get("type") == "ping":
+                    ws.send({"type": "pong"})
+                elif msg.get("type") == "stopped":
+                    self.stopped_by_user = str(msg.get("why") or "stopped by the user")
+        except (OSError, EOFError, ValueError):
+            pass
+        finally:
+            with self.lock:
+                if ws is not None and self.conn is ws:
+                    self.conn = None
+                    for slot in self.pending.values():
+                        slot["ev"].set()
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def pairing_open(self):
+        w = self.pair_window
+        return bool(w and time.time() < w["until"])
+
+    def _pair(self, ws, c, token):
+        """Zero-paste pairing: only while `setup chrome` waits, the token goes to the first extension whose human
+        clicks Approve on a page showing the same code as the terminal; then the window closes."""
+        w = self.pair_window
+        if not token or not self.pairing_open():
+            self.knocked = time.time()
+            ws.send({"type": "denied", "why": f"not paired: run `{cfg.setup_cmd()}` on this computer, then approve here",
+                     "setup": cfg.setup_cmd()})
+            ws.close()
+            return
+        ws.send({"type": "pair_offer", "code": w["code"]})
+        c.settimeout(max(5.0, w["until"] - time.time()))
+        msg = json.loads(ws.recv() or "{}")
+        with self.lock:
+            ok = (msg.get("type") == "pair_accept" and str(msg.get("code")) == w["code"] and self.pair_window is w
+                  and time.time() < w["until"])
+            if ok:
+                self.pair_window = None
+                save_pair_window(None)
+        if ok:
+            ws.send({"type": "pair_token", "token": token})
+            self.paired_note = time.strftime("approved in the extension at %H:%M:%S")
+        ws.close()
+
+    def drop(self):
+        with self.lock:
+            ws, self.conn = self.conn, None
+        if ws:
+            ws.close()
+
+    def call(self, op, params, timeout=30):
+        ws = self.conn
+        if ws is None:
+            why = f" ({self.stopped_by_user})" if self.stopped_by_user else ""
+            raise UserError(f"the Chrome extension isn't connected{why}: use --target own, or ask the human to open "
+                            "Chrome / press Resume in the extension popup")
+        with self.lock:
+            self.seq += 1
+            mid = self.seq
+            slot = self.pending[mid] = {"ev": threading.Event(), "res": None}
+        try:
+            ws.send({"type": "cmd", "id": mid, "op": op, "params": params})
+            if not slot["ev"].wait(timeout):
+                raise UserError(f"the Chrome extension didn't answer {op} within {timeout:g}s")
+        except OSError:
+            raise UserError("lost the connection to the Chrome extension")
+        finally:
+            with self.lock:
+                self.pending.pop(mid, None)
+        res = slot["res"]
+        if res is None:
+            raise UserError("the Chrome extension disconnected" + (f" ({self.stopped_by_user})"
+                                                                   if self.stopped_by_user else ""))
+        if not res.get("ok"):
+            raise UserError(res.get("error") or "extension error")
+        return res.get("result"), res.get("events")
+
+    def close(self):
+        self.drop()
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass

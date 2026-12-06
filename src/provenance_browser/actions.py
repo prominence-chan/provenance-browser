@@ -1,0 +1,670 @@
+"""Command logic shared by both targets (the user's Chrome and the private Playwright browser): observation
+(snapshot/find/text), ref resolution (refs, find=, text=, css, @x,y), actions that print only what changed,
+check/uncheck, drag, scroll --until, screenshots, logs, and batch parsing. Subclasses provide the primitives."""
+import base64, json, os, re, shlex, time
+
+from . import config as cfg
+from .args import parse
+from .snapshot import (REF_RE, diff_view, find_items, fmt_item, fmt_logs, grep_text, item_key, render_view)
+from .util import UserError, clip, img_size, img_tokens, nohash, shot_path
+from .vision import POINT_RE, VisionMixin
+
+ACTIONS = {"click", "type", "select", "check", "uncheck", "hover", "press", "drag", "upload", "download", "scroll"}
+EXPECT_CHANGE = {"click", "check", "uncheck", "select", "drag"}
+READS = {"snapshot", "text", "find", "eval", "screenshot", "tabs", "console", "network", "downloads", "status"}
+
+CAPTCHA_FRAME = re.compile(r"recaptcha/(?:api2|enterprise)/(?:anchor|bframe)|hcaptcha\.com|challenges\.cloudflare\.com"
+                           r"|captcha-delivery\.com|arkoselabs\.com|funcaptcha|geo\.captcha|/px-captcha", re.I)
+CAPTCHA_TITLE = re.compile(r"^(just a moment|attention required|access denied|are you a robot|security check"
+                           r"|verify(ing)? (you are|you're) (a )?human|human verification|pardon our interruption)", re.I)
+CAPTCHA_TEXT = re.compile(r"verify (that )?you are (a )?human|i'?m not a robot|unusual traffic from your computer"
+                          r"|press (&|and) hold|checking (if the site connection is secure|your browser)"
+                          r"|complete the security check|confirm you are human|are you a robot", re.I)
+
+
+KEYDEFS = {"enter": ("Enter", "Enter", 13, "\r"), "return": ("Enter", "Enter", 13, "\r"), "tab": ("Tab", "Tab", 9, ""),
+           "escape": ("Escape", "Escape", 27, ""), "esc": ("Escape", "Escape", 27, ""),
+           "backspace": ("Backspace", "Backspace", 8, ""), "delete": ("Delete", "Delete", 46, ""),
+           "arrowup": ("ArrowUp", "ArrowUp", 38, ""), "arrowdown": ("ArrowDown", "ArrowDown", 40, ""),
+           "arrowleft": ("ArrowLeft", "ArrowLeft", 37, ""), "arrowright": ("ArrowRight", "ArrowRight", 39, ""),
+           "home": ("Home", "Home", 36, ""), "end": ("End", "End", 35, ""), "pageup": ("PageUp", "PageUp", 33, ""),
+           "pagedown": ("PageDown", "PageDown", 34, ""), "space": (" ", "Space", 32, " "), " ": (" ", "Space", 32, " ")}
+MODS = {"alt": 1, "option": 1, "control": 2, "ctrl": 2, "meta": 4, "cmd": 4, "command": 4, "shift": 8}
+EDIT_COMMANDS = {"a": "selectAll", "c": "copy", "v": "paste", "x": "cut", "z": "undo"}
+
+
+def key_events(chord, mac=False):
+    parts = chord.split("+") if chord not in ("+",) else ["+"]
+    key, mods = parts[-1], 0
+    for p in parts[:-1]:
+        if p.lower() not in MODS:
+            raise UserError(f"unknown modifier {p!r} in {chord!r}")
+        mods |= MODS[p.lower()]
+    if key.lower() in KEYDEFS:
+        k, code, vk, text = KEYDEFS[key.lower()]
+    elif len(key) == 1:
+        up = key.upper()
+        k, vk, text = key, ord(up), key
+        code = ("Key" + up) if up.isalpha() else ("Digit" + key) if key.isdigit() else ""
+        if mods & 8:
+            text = k = up
+    elif re.fullmatch(r"F\d{1,2}", key):
+        k, code, vk, text = key, key, 111 + int(key[1:]), ""
+    else:
+        raise UserError(f"unknown key {key!r} (Enter, Escape, Tab, Backspace, ArrowDown, a, Control+a ...)")
+    if mods & 6:
+        text = ""
+    down = {"type": "keyDown" if text else "rawKeyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk,
+            "modifiers": mods}
+    if text:
+        down.update(text=text, unmodifiedText=text)
+    cmd = EDIT_COMMANDS.get(key.lower())
+    if cmd and (mods & 4 or (mac and mods & 2)) and not mods & 9:
+        down["commands"] = [cmd]
+    return [down, {"type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods}]
+
+
+# ---------------------------------------------------------------- shared target logic
+
+
+class Target(VisionMixin):
+    """Command logic shared by both targets. Subclasses provide the primitives at the top."""
+    kind = "?"
+
+    def __init__(self):
+        self.refs = {}      # (pid, ref) -> {"fkey", "local", "role", "name", "doc"}
+        self.prefixes = {}  # pid -> {fkey: "f1"}
+        self.views = {}     # pid -> {"url", "seen": {key: line}, "texts": [...]} = what the agent last saw
+        self.new_tabs = []
+        self.extra = []
+        self.last_img = {}  # pid -> {"x0", "y0" (page css px of the image's top left), "s" (image px per css px), "url"}
+        self.vis_seen = {}  # pid -> (doc, set of visual/unnamed keys already offered as a picture)
+        self.acted = []     # refs the current command acted on (for a crop around them)
+        self.unchanged = False
+
+    # --- primitives
+    def pid_for(self, opts):
+        raise NotImplementedError
+
+    def frames_call(self, pid, fn, arg=None):  # -> [(fkey, frame url, is_main, result)], main frame first
+        raise NotImplementedError
+
+    def frame_call(self, pid, fkey, fn, arg=None):
+        raise NotImplementedError
+
+    def main_key(self, pid):
+        raise NotImplementedError
+
+    def cdp(self, pid, method, params=None):
+        raise NotImplementedError
+
+    def settle(self, pid, secs=8.0):
+        raise NotImplementedError
+
+    def head(self, pid):
+        raise NotImplementedError
+
+    def forget(self, pid):
+        for k in [k for k in self.refs if k[0] == pid]:
+            del self.refs[k]
+        self.prefixes.pop(pid, None)
+        self.views.pop(pid, None)
+        self.last_img.pop(pid, None)
+        self.vis_seen.pop(pid, None)
+
+
+    # --- observation
+    def snap(self, pid, margin=0):
+        items, meta, urls, texts = [], {"url": "", "title": "", "scroll": [0, 0]}, [], []
+        pre = self.prefixes.setdefault(pid, {})
+        for fkey, furl, main, res in self.frames_call(pid, "snapshot", {"margin": margin}):
+            if not isinstance(res, dict):
+                continue
+            urls.append(furl or res.get("url", ""))
+            if main:
+                p = ""
+                meta = {"url": res["url"], "title": res["title"], "scroll": res["scroll"],
+                        "visuals": res.get("visuals") or [], "doc": res.get("doc"), "vw": res.get("vw") or 1280,
+                        "vh": res.get("vh") or 900}
+            else:
+                if fkey not in pre:
+                    pre[fkey] = f"f{len(pre) + 1}"
+                p = pre[fkey]
+                if res["items"]:
+                    items.append({"role": "frame", "name": clip(furl or res["url"], 100), "key": "frame:" + p,
+                                  "inView": any(i.get("inView") for i in res["items"])})
+            if main or res["items"]:  # subframes without controls are mostly ads and trackers
+                texts += [t for t in (res.get("texts") or []) if t not in texts][:60]
+            for it in res["items"]:
+                if it.get("ref"):
+                    local = it["ref"]
+                    it["ref"] = p + local
+                    self.refs[(pid, it["ref"])] = {"fkey": fkey, "local": local, "role": it["role"],
+                                                   "name": it["name"], "doc": res.get("doc")}
+                items.append(it)
+        return {**meta, "items": items, "texts": texts, "frame_urls": urls}
+
+    def challenge(self, pid, frame_urls=None):
+        what = ""
+        try:
+            if frame_urls is None:
+                frame_urls = [u for _, u, _, _ in self.frames_call(pid, "check", {"ref": "_"})]
+            for u in frame_urls:
+                if CAPTCHA_FRAME.search(u or "") and "size=invisible" not in (u or ""):
+                    what = re.sub(r"^https?://([^/]+).*", r"\1", u)
+                    break
+            info = self.frame_call(pid, self.main_key(pid), "challenge") or {}
+        except UserError:
+            raise
+        except Exception:
+            return ""
+        if not what and (info.get("widget") or CAPTCHA_TITLE.search(info.get("title", "").strip())
+                         or CAPTCHA_TEXT.search(info.get("body", ""))):
+            what = "challenge page"
+        url = self.url_of(pid)
+        if what:
+            how = ("the human can solve it in that tab of their Chrome" if self.kind == "chrome"
+                   else f"`{cfg.PROG} login {url}` opens a visible window")
+            return (f"!! CAPTCHA / bot check on this page ({what}). Don't try to solve or bypass it: ask the human "
+                    f"to solve it ({how}), then continue.")
+        if info.get("password"):
+            if self.kind == "chrome":
+                return ("note: this page has a password field. Don't type passwords yourself; if it's a sign-in, ask "
+                        "the human to log in in that tab of their Chrome.")
+            return ("note: this page has a password field. Don't type passwords yourself; if it's a sign-in, ask the "
+                    f"human to log in once with `{cfg.PROG} login {url}` (the profile keeps the session).")
+        return ""
+
+    def url_of(self, pid):
+        return ""
+
+    def head_of(self, pid, st):
+        return f"tab {pid} · {clip(st.get('title') or '(no title)', 80)} · {clip(st.get('url', ''), 160)}"
+
+    def show(self, pid, st, full=False, limit=None):
+        lines, shown = render_view(st, full, limit)
+        self.views[pid] = {"url": st["url"], "seen": shown, "texts": st.get("texts") or []}
+        return lines
+
+    def baseline(self, pid):
+        """A page opened without printing it (batch steps, --no-snap): remember it as it was on arrival, so later
+        actions print what they changed (incl. new messages) rather than the whole page."""
+        try:
+            st = self.snap(pid)
+        except Exception:
+            return
+        lines, shown = render_view(st)
+        self.views[pid] = {"url": st["url"], "seen": shown, "texts": st.get("texts") or [], "blind": True}
+
+    def update(self, pid, st=None, head_always=False):
+        """After an action: the full view on a new page, else only what changed since the agent last looked."""
+        st = st or self.snap(pid)
+        v = self.views.get(pid)
+        if not v or nohash(v["url"]) != nohash(st["url"]):
+            out = [("→ " if v and not head_always else "") + self.head_of(pid, st)]
+            note = self.challenge(pid, st.get("frame_urls"))
+            if note:
+                out.append(note)
+            out += self.show(pid, st, limit=100)
+            pic = self.visual_note(pid, st)
+            return out + ([pic] if pic else [])
+        lines, seen = diff_view(v["seen"], v["texts"], st)
+        v.update(seen=seen, texts=st.get("texts") or [], url=st["url"])
+        self.unchanged = not lines
+        lines = lines or ["(nothing changed in view)"]
+        if v.get("blind"):
+            lines.append("(changes since the page opened; `snapshot` lists all its elements)")
+        pic = "" if self.unchanged else self.visual_note(pid, st)
+        return ([self.head_of(pid, st)] if head_always else []) + lines + ([pic] if pic else [])
+
+    def wait_busy(self, pid, secs=6.0):
+        """Give a page that says it's still working ("Loading…", aria-busy, a progressbar) up to `secs` to finish, so
+        the agent sees the result instead of the spinner and doesn't need a separate wait call."""
+        end = time.time() + secs
+        try:
+            while time.time() < end and self.frame_call(pid, self.main_key(pid), "busy"):
+                time.sleep(0.3)
+        except Exception:
+            pass
+
+    def after(self, pid, before_url, what, opts, href=""):
+        self.settle(pid, 8)
+        if pid not in self.live_pids():
+            return what
+        if href and nohash(href) != nohash(before_url) and nohash(self.url_of(pid)) == nohash(before_url):
+            end = time.time() + 5  # a link click on a client-side router (GitHub/Turbo, SPAs) changes the url late
+            while time.time() < end and nohash(self.url_of(pid)) == nohash(before_url):
+                time.sleep(0.2)
+            self.settle(pid, 8)
+        self.wait_busy(pid)
+        if opts.get("quiet") or opts.get("no-snap"):
+            lines = [what]
+            url = self.url_of(pid)
+            if url != before_url:
+                lines.append("→ " + self.head(pid))
+                note = self.challenge(pid)
+                if note:
+                    lines.append(note)
+            return "\n".join(lines)
+        self.unchanged = False
+        lines = [what] + self.update(pid)
+        cmd = what.split(" ", 1)[0]
+        if self.unchanged and "(now under" in what:  # a drag that moved the element: that's the change
+            lines = [ln for ln in lines if ln != "(nothing changed in view)"]
+        elif self.unchanged and (cmd in ("clicked", "checked", "unchecked", "selected", "dragged") or "+ Enter" in what
+                               or what.startswith("pressed Enter")):
+            pic = self.vision(pid, "the page didn't change in view; check it worked", refs=self.acted or None,
+                              opts=opts)
+            if pic:
+                lines.append(pic)
+        return "\n".join(lines)
+
+    def live_pids(self):
+        raise NotImplementedError
+
+    def resolve(self, pid, ref):
+        info = self.refs.get((pid, ref))
+        if info is None:
+            raise UserError(f"unknown ref {ref} for tab {pid}: run `snapshot` (or `find`) first (refs are per tab)")
+        try:
+            chk = self.frame_call(pid, info["fkey"], "check", {"ref": info["local"]})
+        except UserError:
+            raise
+        except Exception:
+            chk = None
+        if chk and chk.get("has") and (not info.get("doc") or chk.get("doc") == info["doc"]):
+            self.acted = [ref]
+            return info, f'{ref} ({info["role"]} "{clip(info["name"], 40)}")'
+        if info["name"] and info["role"] not in ("clickable", "file"):
+            st = self.snap(pid)
+            hits = [it for it in st["items"] if it.get("ref") and it["role"] == info["role"]
+                    and it["name"] == info["name"]]
+            if len(hits) == 1:
+                new = hits[0]["ref"]
+                self.acted = [new]
+                return self.refs[(pid, new)], f'{new} ({info["role"]} "{clip(info["name"], 40)}", re-found; was {ref})'
+        raise UserError(f"ref {ref} is stale (the page changed): run `snapshot` again")
+
+    # --- shared commands
+    def cmd_snapshot(self, args, opts):
+        pid = self.pid_for(opts)
+        st = self.snap(pid, int(opts.get("margin") or 0))
+        if opts.get("diff") and pid in self.views and nohash(self.views[pid]["url"]) == nohash(st["url"]):
+            return "\n".join(self.update(pid, st, head_always=True))
+        lines = [self.head_of(pid, st)]
+        note = self.challenge(pid, st.get("frame_urls"))
+        if note:
+            lines.append(note)
+        full = bool(opts.get("all"))
+        limit = None if full and not opts.get("max") else int(opts.get("max") or 100)
+        lines += self.show(pid, st, full=full, limit=limit)
+        pic = self.visual_note(pid, st, opts)
+        return "\n".join(lines + ([pic] if pic else []))
+
+    def cmd_find(self, args, opts):
+        if not args:
+            raise UserError('usage: find "<words describing the element>" [--max N]')
+        pid = self.pid_for(opts)
+        st = self.snap(pid)
+        q = " ".join(args)
+        hits = find_items(st["items"], q, int(opts.get("max") or 5))
+        if not hits:
+            pic = self.vision(pid, "no element matches", opts=opts)
+            return (f'no element matches "{q}" (other words, `snapshot --all`, or `text` for plain content)'
+                    + ("\n" + pic if pic else ""))
+        out = []
+        v = self.views.get(pid)
+        for it, s in hits:
+            where = "in view" if it.get("inView") else "above" if it.get("above") else "below"
+            line = fmt_item(it, st["url"], ctx=True)
+            out.append(f"{line}  ({where})")
+            if v and nohash(v["url"]) == nohash(st["url"]):
+                v["seen"][item_key(it)] = line
+        if hits[0][1] < 0.75:
+            pic = self.vision(pid, "no close match", refs=[it["ref"] for it, _ in hits if it.get("ref")] or None,
+                              opts=opts)
+            if pic:
+                out.append(pic)
+        return "\n".join(out)
+
+    def cmd_text(self, args, opts):
+        pid = self.pid_for(opts)
+        n = int(opts.get("max") or 6000)
+        text = self.text_of(pid, args[0]) if args else self.frame_call(pid, self.main_key(pid), "text")
+        lines = [self.head(pid)]
+        note = self.challenge(pid)
+        if note:
+            lines.append(note)
+        text = text or ""
+        if opts.get("grep"):
+            lines.append(grep_text(text, str(opts["grep"]), int(opts.get("max") or 1500)))
+            return "\n".join(lines)
+        if len(text) > n:
+            text = text[:n] + f"\n… [{len(text) - n} more chars: text --max {len(text)}, or --grep \"<words>\"]"
+        lines.append(text or "(no text)")
+        return "\n".join(lines)
+
+    def text_of(self, pid, target):
+        info, _ = self.target_ref(pid, target)
+        return self.frame_call(pid, info["fkey"], "text", info["local"])
+
+    def fuzzy(self, pid, target):
+        """`find=<words>` -> the ref of the one clearly best match (same scoring as `find`), else a UserError that
+        lists the candidates so the next call can use a ref."""
+        target = target.strip()
+        if not re.match(r"(?i)find[=:]", target):
+            return target
+        q = target[5:].strip().strip("'\"")
+        st = self.snap(pid)
+        hits = [(it, sc) for it, sc in find_items(st["items"], q, 4) if it.get("ref")]
+        if not hits:
+            raise UserError(f"nothing matches find={q} (other words, `find`, or `snapshot`)")
+        if len(hits) > 1 and hits[0][1] - hits[1][1] < 0.1:
+            raise UserError(f"find={q} is ambiguous; pick a ref: " + " | ".join(fmt_item(it, st["url"], ctx=True)
+                                                                                 for it, _ in hits[:3]))
+        v = self.views.get(pid)
+        if v and nohash(v["url"]) == nohash(st["url"]):
+            v["seen"][item_key(hits[0][0])] = fmt_item(hits[0][0], st["url"])
+        return hits[0][0]["ref"]
+
+    def target_ref(self, pid, target):
+        target = self.fuzzy(pid, target)
+        if REF_RE.fullmatch(target):
+            return self.resolve(pid, target)
+        q = {"text": target[5:].strip().strip('"')} if target.startswith("text=") else {"css": target}
+        r = self.frame_call(pid, self.main_key(pid), "tag", q)
+        if isinstance(r, dict) and r.get("error"):
+            raise UserError(f"bad selector {target!r}: {clip(r['error'], 200)}")
+        if not r:
+            raise UserError(f"nothing matches {target!r} (use a ref from `snapshot`/`find`, a css selector, or text=...)")
+        info = {"fkey": self.main_key(pid), "local": r["ref"], "role": r["role"], "name": r["name"], "doc": r["doc"]}
+        self.refs[(pid, r["ref"])] = info
+        self.acted = [r["ref"]]
+        return info, f'{target} ({r["ref"]} {r["role"]} "{clip(r["name"], 40)}")'
+
+    def cmd_screenshot(self, args, opts):
+        pid = self.pid_for(opts)
+        if args:
+            path = os.path.abspath(os.path.expanduser(args[0]))
+        else:
+            path = shot_path("shot-%Y%m%d-%H%M%S", pid, "png" if opts.get("png") else "jpg")
+        fmt = "png" if path.lower().endswith(".png") or opts.get("png") else "jpeg"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        main = self.main_key(pid)
+        m = self.frame_call(pid, main, "metrics")
+        dpr = float(m.get("dpr") or 1)
+        full = bool(opts.get("full"))
+        zoom = False
+        if opts.get("ref"):
+            info, _ = self.target_ref(pid, opts["ref"])
+            if info["fkey"] != main:
+                raise UserError("--ref works for elements in the main frame (screenshot the page or a --region)")
+            self.frame_call(pid, main, "point", info["local"])
+            m = self.frame_call(pid, main, "metrics")
+            b = self.frame_call(pid, main, "box", info["local"])
+            x, y = max(0, b["x"] - 4), max(0, b["y"] - 4)
+            w, h = min(b["w"] + 8, m["vw"] - x), min(b["h"] + 8, m["vh"] - y)
+            x, y, zoom = x + m["sx"], y + m["sy"], True
+        elif opts.get("region"):
+            try:
+                x0, y0, x1, y1 = [float(v) for v in str(opts["region"]).split(",")]
+            except ValueError:
+                raise UserError("--region wants x0,y0,x1,y1 in viewport css pixels, e.g. --region 0,0,640,400")
+            x0, x1 = sorted((max(0, x0), min(m["vw"], x1)))
+            y0, y1 = sorted((max(0, y0), min(m["vh"], y1)))
+            x, y, w, h, zoom = m["sx"] + x0, m["sy"] + y0, x1 - x0, y1 - y0, True
+        elif full:
+            x, y, w, h = 0, 0, m["cw"], min(m["ch"], 16000)
+        else:
+            x, y, w, h = m["sx"], m["sy"], m["vw"], m["vh"]
+        if w < 1 or h < 1:
+            raise UserError("that area is empty")
+        if opts.get("scale"):
+            s = max(0.05, min(4.0, float(opts["scale"])))
+        elif full:
+            s = min(1.0, cfg.SHOT_MAX / w)
+        else:  # zooms keep up to device resolution; whole views are capped at cfg.SHOT_MAX on the long side
+            s = min(dpr if zoom else 1.0, cfg.SHOT_MAX / max(w, h))
+        marks = 0
+        if opts.get("marks"):
+            self.snap(pid)
+            marks = self.frame_call(pid, main, "marks", {}) or 0
+        params = {"format": fmt, "captureBeyondViewport": full, "fromSurface": True,
+                  "clip": {"x": x, "y": y, "width": w, "height": h, "scale": s}}
+        if fmt == "jpeg":
+            params["quality"] = int(opts.get("quality") or 70)
+        try:
+            res = self.cdp(pid, "Page.captureScreenshot", params)
+        finally:
+            if opts.get("marks"):
+                try:
+                    self.frame_call(pid, main, "marks", {"off": True})
+                except Exception:
+                    pass
+        data = base64.b64decode(res["data"])
+        with open(path, "wb") as f:
+            f.write(data)
+        W, H = img_size(data)
+        if not full:
+            self.last_img[pid] = {"x0": x, "y0": y, "s": W / w if w else 1, "url": nohash(self.url_of(pid))}
+        note = f", {marks} refs marked" if opts.get("marks") else ""
+        return f"{path} ({W}x{H} {fmt}, ~{img_tokens(W, H)} image tokens{note})"
+
+    def cmd_check(self, args, opts, want=True):
+        """Make a checkbox/radio/switch checked (or unchecked): clicks only if it isn't already, so it's safe to
+        batch without looking first."""
+        if not args:
+            raise UserError(f"usage: {'check' if want else 'uncheck'} <target>")
+        pid = self.pid_for(opts)
+        t = self.fuzzy(pid, args[0])
+        info, desc = self.target_ref(pid, t)
+        state = self.frame_call(pid, info["fkey"], "checked", info["local"])
+        word = "checked" if want else "unchecked"
+        if state is None:
+            raise UserError(f"{desc} isn't a checkbox, radio or switch (use click)")
+        if state == want:
+            return f"{desc} was already {word}"
+        out = self.cmd_click([t if REF_RE.fullmatch(t) else info["local"]], opts)
+        out = out.replace("clicked ", word + " ", 1)
+        if self.frame_call(pid, info["fkey"], "checked", info["local"]) not in (want, None):
+            out += f"\n(still not {word}: something on the page reverted it)"
+        return out
+
+    def cmd_uncheck(self, args, opts):
+        return self.cmd_check(args, opts, want=False)
+
+    def guarded(self, cmd, fn, args, opts):
+        """Run a command; when an action fails, the error comes with a marked crop of where it happened."""
+        self.acted = []
+        try:
+            return fn(args, opts) or ""
+        except UserError as e:
+            raise UserError(self.with_vision(cmd, str(e), opts))
+        except Exception as e:
+            if cmd not in ACTIONS or not type(e).__module__.startswith("playwright"):
+                raise
+            raise UserError(self.with_vision(cmd, pw_message(e), opts))
+
+    def with_vision(self, cmd, msg, opts):
+        if cmd not in ACTIONS or "vision (" in msg or re.search(
+                r"^usage:|no such file|refused|password|payment|isn't connected|unknown (modifier|key|command)"
+                r"|didn't answer|disconnected|no tab \d|no agent tab", msg):
+            return msg
+        try:
+            pid = self.pid_for(opts)
+        except Exception:
+            return msg
+        refs = [r for r in re.findall(r"\b((?:f\d+)?e\d+)\b", msg) if (pid, r) in self.refs] or self.acted or None
+        pic = self.vision(pid, "that didn't work", refs=refs, opts=opts)
+        return msg + ("\n" + pic if pic else "")
+
+    def at_point(self, args, opts, verb):
+        """click/hover/type at `@x,y` (pixels of the last picture of this page, else viewport css px)."""
+        pid = self.pid_for(opts)
+        before = self.url_of(pid)
+        x, y, desc = self.point(pid, args[0], opts)
+        if verb == "hover":
+            self.mouse_move(pid, x, y)
+            return self.after(pid, before, f"hovering {desc}", opts)
+        self.mouse_click(pid, x, y, "right" if opts.get("right") else "left", 2 if opts.get("double") else 1)
+        what = f"clicked {desc}"
+        if verb == "type":
+            self.insert_text(pid, args[1])
+            what += f" and typed {len(args[1])} chars"
+            if opts.get("submit"):
+                self.press_key(pid, "Enter")
+                what += " + Enter"
+        return self.after(pid, before, what, opts)
+
+    def drag_point(self, pid, target, opts):
+        """A viewport point for one end of a drag: `@x,y` or the centre of an element (scrolled into view)."""
+        if POINT_RE.fullmatch(target.strip()):
+            x, y, desc = self.point(pid, target, opts)
+            return x, y, desc, None
+        info, desc = self.target_ref(pid, target)
+        if info["fkey"] != self.main_key(pid):
+            raise UserError("drag works on main-frame elements (or @x,y points)")
+        p = self.frame_call(pid, info["fkey"], "point", info["local"])
+        if not p:
+            raise UserError(f"{desc} is gone: run `snapshot` again")
+        return p["x"], p["y"], desc, info
+
+    def cmd_drag(self, args, opts):
+        if len(args) < 2:
+            raise UserError("usage: drag <from> <to>   (each a ref, find=..., text=..., css or @x,y)")
+        pid = self.pid_for(opts)
+        before = self.url_of(pid)
+        main = self.main_key(pid)
+        x0, y0, d0, src = self.drag_point(pid, args[0], opts)
+        was = self.frame_call(pid, main, "where", src["local"]) if src else None
+        x1, y1, d1, dst = self.drag_point(pid, args[1], opts)
+        if src:  # the drop target may have scrolled the source away: re-aim at it
+            p = self.frame_call(pid, main, "point", src["local"])
+            if p:
+                x0, y0 = p["x"], p["y"]
+            p = self.frame_call(pid, main, "point", dst["local"]) if dst else None
+            if p:
+                x1, y1 = p["x"], p["y"]
+        self.drag_impl(pid, (x0, y0), (x1, y1), src, dst)
+        what = f"dragged {d0} to {d1}"
+        if src:
+            now = self.frame_call(pid, main, "where", src["local"])
+            if now is not None and now != was:
+                what += f' (now under "{now}", was "{was}")'
+            elif now == was and was:
+                what += f' (still under "{was}")'
+        self.acted = [r for r in ((src or {}).get("local"), (dst or {}).get("local")) if r]
+        return self.after(pid, before, what, opts)
+
+    def scroll_until(self, pid, text, opts):
+        """Scroll down (pages that load more as you scroll included) until `text` is on the page; stop at the end."""
+        main = self.main_key(pid)
+        end, n, stuck = time.time() + float(opts.get("timeout") or 40), 0, 0
+        last = None
+        while time.time() < end:
+            if any(r is True for _, _, _, r in self.frames_call(pid, "exists", {"text": text})):
+                r = self.frame_call(pid, main, "tag", {"text": text})
+                if r and not r.get("error"):
+                    self.frame_call(pid, main, "scroll", {"ref": r["ref"]})
+                time.sleep(0.2)
+                return f'scrolled down {n}x until "{clip(text, 40)}": found'
+            y, h = self.frame_call(pid, main, "scroll", {"where": "down"})
+            n += 1
+            time.sleep(0.35)
+            self.wait_busy(pid, 4)
+            m = self.frame_call(pid, main, "metrics")
+            cur = (m["sy"], m["ch"], y, h)
+            stuck = stuck + 1 if cur == last else 0
+            last = cur
+            if stuck >= 4 or n >= 80:
+                break
+        return f'scrolled down {n}x: "{clip(text, 40)}" isn\'t on the page (reached the end or gave up)'
+
+    def cmd_console(self, args, opts):
+        pid = self.pid_for(opts)
+        entries, note = self.get_logs(pid, "console", bool(opts.get("clear")))
+        return (note + "\n" if note else "") + fmt_logs("console", entries, opts)
+
+    def cmd_network(self, args, opts):
+        pid = self.pid_for(opts)
+        entries, note = self.get_logs(pid, "network", bool(opts.get("clear")))
+        return (note + "\n" if note else "") + fmt_logs("network", entries, opts)
+
+
+def covered_msg(desc, p, refs, pid, fkey, doc=None):
+    """'e3 is covered by div#consent "We value…" (its controls: e7 button "Accept all" | …)' and the controls get refs."""
+    ctl = p.get("coverCtl") or []
+    for c in ctl:
+        refs[(pid, c["ref"])] = {"fkey": fkey, "local": c["ref"], "role": c["role"], "name": c["name"], "doc": doc}
+    more = (" (its controls: " + " | ".join(f'{c["ref"]} {c["role"]} "{clip(c["name"], 30)}"' for c in ctl) + ")"
+            if ctl else "")
+    return f"{desc} is covered by {p['covered']}{more}: close that first, or rerun with --force"
+
+
+def pw_message(e):
+    """A Playwright error as one or two useful lines (not the whole call log)."""
+    lines = [ln.strip() for ln in str(e).split("\n") if ln.strip()]
+    head = re.sub(r"^\w+\.\w+: ", "", lines[0]) if lines else type(e).__name__
+    why = next((ln for ln in reversed(lines) if re.search(r"intercepts pointer events|not visible|not enabled|"
+                                                          r"not editable|not stable|outside of the viewport|detached",
+                                                          ln)), "")
+    why = re.sub(r"^- ", "", why)
+    return clip(head + (f" ({why})" if why and why not in head else ""), 400)
+
+
+def refuse_sensitive(desc, sensitive, opts):
+    if sensitive and not opts.get("confirmed"):
+        raise UserError(f"{desc} is a {sensitive} field. Don't enter {sensitive} data on your own: ask the human "
+                        "to do it. Only if they gave you this exact value for this site and asked you to enter it, "
+                        "rerun with --confirmed.")
+
+
+
+def join_text_target(cmd, args):
+    if cmd in ("click", "hover", "wait", "download") and len(args) > 1 and str(args[0]).startswith("text="):
+        return [" ".join(args)]  # an unquoted text=two words
+    return args
+
+
+def split_step(s):
+    """shlex, but forgiving about apostrophes in words ("wait text=It's enabled!", "type e4 don't")."""
+    try:
+        return shlex.split(s)
+    except ValueError:
+        pass
+    try:
+        return [t.replace("\x00", "'") for t in shlex.split(re.sub(r"(?<=[A-Za-z])'(?=[A-Za-z])", "\x00", s))]
+    except ValueError as e:
+        raise UserError(f"couldn't split batch step {clip(s, 80)!r} ({e}): quote arguments that contain quotes")
+
+
+def parse_steps(args, opts):
+    if opts.get("file"):
+        with open(os.path.expanduser(opts["file"])) as f:
+            raw = json.load(f)
+    elif len(args) == 1 and args[0].lstrip().startswith("["):
+        try:
+            raw = json.loads(args[0])
+        except ValueError as e:
+            raise UserError(f"batch json didn't parse: {e}")
+    else:
+        raw = list(args)
+    steps = []
+    for s in raw:
+        if isinstance(s, dict):
+            toks = [s.get("cmd", "")] + [str(x) for x in s.get("args", [])]
+            extra = s.get("opts") or {}
+        elif isinstance(s, list):
+            extra = s[-1] if s and isinstance(s[-1], dict) else {}
+            toks = [str(x) for x in (s[:-1] if extra else s)]
+        else:
+            toks, extra = split_step(str(s)), {}
+        try:
+            g, o, pos = parse(toks)
+        except SystemExit as e:  # a flag without its value
+            raise UserError(f"batch step {clip(' '.join(toks), 60)!r}: {e}")
+        if not pos:
+            continue
+        o = {**o, **{k: v for k, v in g.items() if k in ("tab", "timeout")}, **extra}
+        steps.append((pos[0], pos[1:], o))
+    return steps

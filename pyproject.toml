@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "provenance-browser"
+version = "0.3.0"
+description = "A fast, token-efficient browser harness for AI agents: persistent daemon, CLI, stdio MCP server, and a Chrome extension bridge to your own logged-in Chrome."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["browser", "agents", "mcp", "playwright", "chrome-extension", "llm"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Topic :: Internet :: WWW/HTTP :: Browsers",
+]
+dependencies = []
+
+[project.optional-dependencies]
+own = ["playwright>=1.40"]          # the private browser target (`playwright install chromium` once)
+dev = ["playwright>=1.40", "pyflakes", "Pillow"]
+
+[project.scripts]
+provenance-browser = "provenance_browser.cli:entry"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+provenance_browser = ["SKILL.md", "extension/*.js", "extension/*.json", "extension/*.html", "extension/*.png",
+                      "extension/*.md"]

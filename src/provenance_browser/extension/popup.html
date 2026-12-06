@@ -1,0 +1,43 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{font:13px system-ui;width:300px;margin:12px;color:#222}
+body.tab{width:auto;max-width:440px;margin:40px auto;font-size:15px}
+h1{font-size:14px;margin:0 0 8px;display:flex;align-items:center;gap:8px}body.tab h1{font-size:18px}
+h1 img{width:20px;height:20px}body.tab h1 img{width:28px;height:28px}
+#st{padding:6px 8px;border-radius:6px;background:#eee;margin-bottom:10px}
+#st.ready,#st.driving{background:#e3f4e4}#st.denied{background:#fde4e4}#st.paused{background:#eee}
+#st.pairing{background:#fff1e0}
+#pair{display:none;border:2px solid #ff8a1f;border-radius:8px;padding:10px;margin-bottom:10px}
+#code{font:700 26px ui-monospace,monospace;letter-spacing:4px;margin:6px 0}
+#hint{display:none;margin-bottom:10px;line-height:1.4}
+code{background:#f2f2f2;padding:1px 4px;border-radius:3px}
+label{display:block;margin:6px 0 2px;color:#555;font-size:12px}
+input{width:100%;box-sizing:border-box;padding:5px;font:12px ui-monospace,monospace}
+.row{display:flex;gap:6px;margin-top:10px}button{flex:1;padding:6px;cursor:pointer}
+#approve{background:#ff8a1f;border:0;color:#111;font-weight:600}
+details{margin-top:10px;color:#555}summary{cursor:pointer;font-size:12px}
+small{color:#777;display:block;margin-top:10px;line-height:1.35}
+</style></head><body>
+<h1><img src="icon48.png" alt="">Provenance Browser Bridge</h1>
+<div id="st">…</div>
+<div id="pair">
+  <div>Provenance Browser on this computer asks to connect to this Chrome. Approve only if this code matches the
+  one in your terminal:</div>
+  <div id="code"></div>
+  <div class="row"><button id="approve">Approve</button><button id="ignore">Ignore</button></div>
+</div>
+<div id="hint">Not paired yet: run <code id="setupcmd">provenance-browser setup chrome</code> in a terminal on this
+computer, then approve here.</div>
+<div class="row"><button id="pause">Stop agent</button></div>
+<details><summary>Advanced: paste a token / port</summary>
+<label for="token">Pairing token (from the <code>pair</code> command)</label>
+<input id="token" type="password" placeholder="paste token" autocomplete="off">
+<label for="port">Daemon port</label>
+<input id="port" type="number" placeholder="18765">
+<div class="row"><button id="save">Save &amp; connect</button></div>
+</details>
+<small>The agent only works in tabs of its own orange tab group, <b id="group">Provenance</b> (drag a tab in to hand it over, out to take it back).
+It never touches chrome:// or extension pages. Stop agent (or Cancel on Chrome's debugging bar) cuts it off until you
+resume.</small>
+<script src="popup.js"></script>
+</body></html>
