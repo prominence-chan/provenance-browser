@@ -52,13 +52,45 @@ provenance-browser setup provenance      # Provenance  (~/.provenance/config.tom
 provenance-browser setup all --skill     # all three, plus SKILL.md in each client's skills folder
 ```
 
-The MCP server (`provenance-browser mcp`) exposes two tools whose arguments use the CLI's syntax: `browser`
-(`{"cmd": "click find=send"}`) and `browser_batch` (`{"steps": [...]}`). The whole tool surface is about 450
-tokens. Screenshots and strong vision crops come back as image content. Every call goes to the same daemon as the
-CLI, so an agent can mix both.
+The MCP server (`provenance-browser mcp`) exposes two tools using the CLI's syntax: `browser`
+(`{"cmd": "click find=send"}`) and `browser_batch` (`{"steps": [...]}`). Measured with `tiktoken cl100k_base`, the
+entire MCP surface (`tools/list` + `initialize.instructions`) is **491 tokens** (1,643 bytes). Screenshots and strong
+vision crops come back as image content. Every call goes to the same daemon as the CLI, so an agent can mix both.
 
-For agents with a shell, the CLI plus [SKILL.md](SKILL.md) is the leanest route: no tool schema sits in context
-until the skill is used.
+For agents with a shell, the CLI plus [SKILL.md](SKILL.md) (44-token frontmatter, 582 tokens full; `help` is 353
+tokens) is leaner still: no MCP schema sits in context until the skill is invoked.
+
+## Design & measurements
+
+Each design choice is grounded in browser-agent research and head-to-head measurements (Claude Opus 5.5, `claude -p`):
+
+- **Compact viewport AX/DOM snapshot + link folding.** Full DOMs run 10k–100k tokens and hurt weaker models; viewport
+  scoping, folded lists, and compact element lines cut observation size without losing recall (Region4Web
+  [arXiv:2605.07134](https://arxiv.org/abs/2605.07134), WebChallenger
+  [arXiv:2606.10423](https://arxiv.org/abs/2606.10423), D2Snap [arXiv:2508.04412](https://arxiv.org/abs/2508.04412)).
+- **Incremental diffs + auto-wait.** Printing only `+`/`~`/`-` changes after actions and waiting for client-side
+  navigation/loading avoids full re-snapshots and extra confirmation turns (Agent-E
+  [arXiv:2407.13032](https://arxiv.org/abs/2407.13032), Read More, Think More
+  [arXiv:2604.01535](https://arxiv.org/abs/2604.01535), Signal-Driven Observation
+  [arXiv:2606.06708](https://arxiv.org/abs/2606.06708)).
+- **Local lexical `find` + unnamed-control hints.** BM25/lexical matching beats embeddings at top-1 on Mind2Web except
+  on unlabeled icons, so unnamed controls inherit hints from nearby text, `data-icon`, or `<use href>` (Lexical
+  Coupling [arXiv:2608.21794](https://arxiv.org/abs/2608.21794)).
+- **Minimal tool surface + action batching.** Fewer tools and compound batched actions cut total calls, which dominate
+  billable tokens when every turn re-reads the prompt base (AgentOccam
+  [arXiv:2410.13825](https://arxiv.org/abs/2410.13825), CodeAct [arXiv:2402.01030](https://arxiv.org/abs/2402.01030),
+  WALT [arXiv:2510.01524](https://arxiv.org/abs/2510.01524)).
+- **On-demand Set-of-Mark vision crop (<= 640 px JPEG).** Text/refs handle standard DOMs more reliably than
+  screenshots alone; marked crops trigger only on errors, no-ops, canvas/charts, or unnamed controls (VisualWebArena
+  [arXiv:2401.13649](https://arxiv.org/abs/2401.13649), SeeAct [arXiv:2401.01614](https://arxiv.org/abs/2401.01614),
+  Set-of-Mark [arXiv:2310.11441](https://arxiv.org/abs/2310.11441)).
+
+Measured head-to-head against Claude in Chrome (same model and tasks, own headless target vs real Chrome):
+
+| suite | tasks | Provenance Browser | Claude in Chrome | ratio |
+|---|---|---|---|---|
+| 5 public-site tasks (wiki, pydocs, GitHub release, forms, dynamic controls) | 15 runs each | 15/15 · 101k tok · 3.1 calls | 15/15 · 369k tok · 13.2 calls | **3.6× fewer tokens** |
+| 11-category no-regression gate (canvas, images, unnamed icons, shadow DOM, cross-origin iframes, custom pickers, DnD, hover menus, infinite scroll, modals, failure retry) | 33 runs each | 33/33 · 136k tok · 4.6 calls | 33/33 · 356k tok · 13.8 calls | **2.6× fewer tokens** |
 
 ## Python
 
