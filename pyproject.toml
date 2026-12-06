@@ -27,9 +27,9 @@ own = ["playwright>=1.40"]          # the private browser target (`playwright in
 dev = ["playwright>=1.40", "pyflakes", "Pillow"]
 
 [project.urls]
-Homepage = "https://github.com/prominence-chan/provenance-browser"
-Repository = "https://github.com/prominence-chan/provenance-browser"
-Issues = "https://github.com/prominence-chan/provenance-browser/issues"
+Homepage = "https://github.com/yufanwang07/provenance-browser"
+Repository = "https://github.com/yufanwang07/provenance-browser"
+Issues = "https://github.com/yufanwang07/provenance-browser/issues"
 
 [project.scripts]
 provenance-browser = "provenance_browser.cli:entry"

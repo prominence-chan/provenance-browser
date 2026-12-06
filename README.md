@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/prominence-chan/provenance-browser/main/assets/benchmarks.svg" alt="Tokens and tool calls per run, Provenance Browser vs Claude in Chrome" width="100%">
+<img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/assets/benchmarks.svg" alt="Tokens and tool calls per run, Provenance Browser vs Claude in Chrome" width="100%">
 
 # Provenance Browser
 
 Token-efficient browser harness for AI agents: CLI, MCP server, and Chrome bridge.
 
-[![CI](https://github.com/prominence-chan/provenance-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/prominence-chan/provenance-browser/actions/workflows/ci.yml)
+[![CI](https://github.com/yufanwang07/provenance-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/yufanwang07/provenance-browser/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/provenance-browser?color=f07a1a&cacheSeconds=3600)](https://pypi.org/project/provenance-browser/)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776ab)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio-1d2330)](https://modelcontextprotocol.io/)
