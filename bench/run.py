@@ -1,0 +1,171 @@
+"""Head-to-head on the hard suite: Provenance Browser vs Claude in Chrome, same model, same tasks.
+
+  python3 bench/run.py run [--configs pb,cic] [--reps N] [--tag T] [task ...]
+  python3 bench/run.py table [--tag T,...]      default: the published set (PUBLISHED below)
+
+pb   claude -p --no-chrome, WebFetch/WebSearch/Agent off, told to browse only with the `provenance-browser` CLI via
+     Bash (SKILL.md appended to the prompt, as if the skill were installed). Own headless target, fresh state dir.
+cic  claude -p --chrome: default tools plus the Claude in Chrome extension driving the real Chrome.
+
+Configs run in parallel (one claude process each); tasks within a config run one at a time. Tokens = input + cache
+creation + cache read + output over every model in the session. Success is judged by the fixture server
+(bench/hard_tasks.py), never by the agent's own claim."""
+import glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import hard_tasks as ht  # noqa: E402
+
+ROOT = os.path.dirname(HERE)
+RUNS = os.path.join(HERE, "results", "hard_runs.jsonl")
+TX = os.path.join(tempfile.gettempdir(), "pb_hard_tx")
+MODEL = os.environ.get("BENCH_MODEL", "claude-opus-5-5")
+SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
+NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
+LOG_LOCK = threading.Lock()
+# The published numbers: tag "hard", except the iframe task, rerun as "hard-iframe2" after a fixture fix (the first
+# version counted any request under api/ as a submitted return, so one agent's read-only probes overwrote a correct
+# submission). The original iframe rows stay in the log.
+PUBLISHED = ("hard", {"iframe": "hard-iframe2"})
+
+
+def load(tags=None):
+    recs = [json.loads(l) for l in open(RUNS)] if os.path.exists(RUNS) else []
+    if tags:
+        return [r for r in recs if r["tag"] in tags]
+    base, over = PUBLISHED
+    return [r for r in recs if (r["tag"] == over.get(r["task"], base))]
+
+
+def skill():
+    t = open(os.path.join(ROOT, "src", "provenance_browser", "SKILL.md")).read()
+    return t.split("---", 2)[2].strip()
+
+
+def run_one(config, task, tag):
+    rid, run = ht.new_run(task)
+    prompt = ht.prompt_for(run)
+    work = tempfile.mkdtemp(prefix="pbh_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
+    home = None
+    if config == "pb":
+        home = tempfile.mkdtemp(prefix="pbh_home_")
+        env.update(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_EXT_PORT="0", PROVENANCE_BROWSER_TARGET="own",
+                   PROVENANCE_BROWSER_IDLE="900")
+        full = (prompt + " Browse only with the `provenance-browser` CLI through Bash; you may Read the image and "
+                "downloaded files it prints. " + NOFETCH + SUFFIX + "\n\n<skill>\n" + skill() + "\n</skill>")
+        cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--no-chrome",
+               "--disallowedTools", "WebFetch,WebSearch,Agent,Task", "--permission-mode", "bypassPermissions"]
+    else:
+        full = prompt + " Use the Claude in Chrome browser tools; you may read downloaded files from disk. " + \
+            NOFETCH + SUFFIX
+        cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--chrome",
+               "--permission-mode", "bypassPermissions"]
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=900,
+                           stdin=subprocess.DEVNULL)
+        out, timed_out = p.stdout, False
+    except subprocess.TimeoutExpired as e:
+        out, timed_out = (e.stdout.decode() if isinstance(e.stdout, bytes) else e.stdout or ""), True
+    dur = time.time() - t0
+    os.makedirs(TX, exist_ok=True)
+    with open(os.path.join(TX, f"{tag}-{config}-{task}-{rid}.jsonl"), "w") as f:
+        f.write(out)
+    calls, names, viol, result, models = 0, {}, 0, "", {}
+    for line in out.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "assistant":
+            for b in ev.get("message", {}).get("content", []):
+                if b.get("type") == "tool_use":
+                    calls += 1
+                    n = b.get("name", "")
+                    names[n] = names.get(n, 0) + 1
+                    c = json.dumps(b.get("input", {}))
+                    if n == "Bash" and re.search(r"\b(curl|wget|urllib|requests|httpx|http\.client)\b", c):
+                        viol += 1
+                    elif config == "pb" and n not in ("Bash", "Read", "ToolSearch", "Skill"):
+                        viol += 1
+        elif ev.get("type") == "result":
+            result, models = ev.get("result") or "", ev.get("modelUsage") or {}
+    tok_in = sum(m.get("inputTokens", 0) + m.get("cacheReadInputTokens", 0) + m.get("cacheCreationInputTokens", 0)
+                 for m in models.values())
+    tok_out = sum(m.get("outputTokens", 0) for m in models.values())
+    m = re.search(r"ANSWER:.*", result, re.S)
+    ans = m.group(0) if m else (result.strip().splitlines() or [""])[-1]
+    ok, why = ht.check(rid, result)
+    ok = ok and bool(result)
+    if home:
+        subprocess.run(["provenance-browser", "stop"], env=env, capture_output=True, timeout=60)
+        shutil.rmtree(home, ignore_errors=True)
+    for f in glob.glob(os.path.expanduser(f"~/Downloads/*-{rid}*.csv")):  # Chrome's downloads from this run only
+        os.remove(f)
+    shutil.rmtree(work, ignore_errors=True)
+    rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tag": tag, "config": config, "task": task, "model": MODEL,
+           "ok": ok, "tokens": tok_in + tok_out, "tok_in": tok_in, "tok_out": tok_out, "tool_calls": calls,
+           "tools": names, "violations": viol, "secs": round(dur), "timed_out": timed_out,
+           "answer": ans[:200].replace(os.path.expanduser("~"), "~"), "why": why[:300],
+           "cost": round(sum(m.get("costUSD", 0) for m in models.values()), 4)}
+    with LOG_LOCK:
+        os.makedirs(os.path.dirname(RUNS), exist_ok=True)
+        with open(RUNS, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+        print(f"{config:3} {task:8} ok={ok!s:5} tok={rec['tokens']:>9,} calls={calls:>3} secs={rec['secs']:>4} "
+              f"viol={viol} | {ans[:80]!r} | {why[:120]}", flush=True)
+    return rec
+
+
+def table(tags):
+    recs = load(tags)
+    cfgs = [c for c in ("pb", "cic") if any(r["config"] == c for r in recs)]
+    print("| task | " + " | ".join(f"{c} pass | {c} tokens | {c} calls | {c} secs" for c in cfgs) + " |")
+    print("|---|" + "---|" * (4 * len(cfgs)))
+    for task in list(ht.TASKS) + ["**all**"]:
+        cells = []
+        for c in cfgs:
+            rs = [r for r in recs if r["config"] == c and (task == "**all**" or r["task"] == task)]
+            if not rs:
+                cells.append("- | - | - | -")
+                continue
+            n = len(rs)
+            cells.append(f"{sum(r['ok'] for r in rs)}/{n} | {sum(r['tokens'] for r in rs) / n:,.0f} | "
+                         f"{sum(r['tool_calls'] for r in rs) / n:.1f} | {sum(r['secs'] for r in rs) / n:.0f}")
+        print(f"| {task} | " + " | ".join(cells) + " |")
+
+
+def main(argv):
+    if not argv or argv[0] not in ("run", "table"):
+        print(__doc__)
+        return 1
+    opts, pos, i = {}, [], 1
+    while i < len(argv):
+        if argv[i].startswith("--"):
+            opts[argv[i][2:]] = argv[i + 1]
+            i += 2
+        else:
+            pos.append(argv[i])
+            i += 1
+    if argv[0] == "table":
+        table([t for t in opts.get("tag", "").split(",") if t])
+        return 0
+    ht.serve()
+    tasks, reps, tag = pos or list(ht.TASKS), int(opts.get("reps", 1)), opts.get("tag", "dev")
+
+    def worker(cfg):
+        for _ in range(reps):
+            for t in tasks:
+                run_one(cfg, t, tag)
+
+    ths = [threading.Thread(target=worker, args=(c,)) for c in opts.get("configs", "pb,cic").split(",")]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
