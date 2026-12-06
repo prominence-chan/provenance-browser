@@ -45,12 +45,15 @@ def plain(it):
 
 
 def fold_short(it, url, prev=None):
-    name = it["name"] or ("(no name, in: " + clip(it["ctx"], 40) + ")" if it.get("ctx") and it["role"] != "link"
+    name = it["name"] or ("(no name, " + it["near"] + ")" if it.get("near") else
+                          "(no name, in: " + clip(it["ctx"], 40) + ")" if it.get("ctx") and it["role"] != "link"
                           else "(no name)")
     pn = (prev or {}).get("name") or ""
     if len(pn) >= 6 and pn in name and name != pn:  # "Toggle Climate subsection" right after "Climate"
         name = name.replace(pn, "…", 1)
     s = f'{it["ref"]} ' + ("" if it["role"] in ("link", "clickable") else it["role"] + " ") + clip(name, 60)
+    if it["name"] and it.get("ctx") and it["role"] != "link":  # links: their href already tells them apart
+        s += f' (in: {clip(it["ctx"], 40)})'
     if it.get("flags"):
         s += " [" + ",".join(it["flags"]) + "]"
     href = href_info(it, url)
@@ -98,8 +101,10 @@ def fmt_item(it, url="", ctx=False):
         s += f':{it["inputType"]}'
     if it["name"]:
         s += f' "{clip(it["name"], 80)}"'
-    if it.get("ctx") and (ctx or not it["name"] and it["role"] != "link"):
-        s += f' (in: {clip(it["ctx"], 50)})'
+    if not it["name"] and it.get("near"):
+        s += f' (no name, {it["near"]})'
+    elif it.get("ctx") and (ctx or it["role"] != "link"):
+        s += f' (in: {clip(it["ctx"], 50 if ctx else 40)})'
     if it.get("value"):
         s += f' = "{clip(it["value"], 50)}"'
     if it.get("flags"):
@@ -157,6 +162,8 @@ def render_view(st, full=False, limit=None):
         lines.append(f"({len(notes)} footnote links like {notes[0]['ref']} \"{notes[0]['name']}\" not listed)")
         shown.update((item_key(it), fmt_item(it, url)) for it in notes)
     n_shown = sum(1 for k in shown if REF_RE.fullmatch(k))
+    if not full and n_shown <= 15:
+        lines += view_texts(st, kept)
     y, maxy = st.get("scroll") or [0, 0]
     pos = f"scrolled {round(100 * y / maxy)}%" if maxy > 0 else "whole page fits"
     above = sum(1 for it in elems if it.get("above") and item_key(it) not in shown)
@@ -168,6 +175,28 @@ def render_view(st, full=False, limit=None):
         tail += f" · {where or str(rest) + ' not shown'}: scroll, find <words> or snapshot --all"
     lines.append(tail + "]")
     return lines, shown
+
+
+def view_texts(st, items, budget=400):
+    """Visible text blocks that aren't already an element's name or row context, as `text:` lines (short ones like
+    weekday headers or badges joined on one line)."""
+    names = {(it.get("name") or "").lower() for it in items}
+    ctxs = " ".join((it.get("ctx") or "") + " " + (it.get("name") or "") for it in items).lower()
+    out, short = [], []
+    for t in st.get("texts") or []:
+        lt = t.lower()
+        if lt in names or (len(t) <= 60 and lt in ctxs):
+            continue
+        if len(t) <= 3:
+            short.append(t)
+            continue
+        if budget <= 0 or len(out) >= 12:
+            break
+        out.append("text: " + clip(t, 140))
+        budget -= min(len(t), 140)
+    if short:
+        out.append("text: " + clip(" ".join(short), 100))
+    return out
 
 
 def diff_view(seen, old_texts, st, limit=40):

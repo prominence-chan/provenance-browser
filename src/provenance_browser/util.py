@@ -1,5 +1,5 @@
 """Small helpers shared by every module."""
-import math, os, re, struct, time
+import math, os, re, struct, time, zlib
 
 from . import config as cfg
 
@@ -43,6 +43,53 @@ def img_size(data):
             return w, h
         i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
     return 0, 0
+
+
+def png_pixels(data):
+    """Decode a small 8-bit RGB/RGBA png (a screenshot clip) to rows of (r, g, b)."""
+    w, h, depth, ctype = struct.unpack(">IIBB", data[16:26])
+    if depth != 8 or ctype not in (2, 6):
+        raise ValueError("unsupported png")
+    i, raw = 8, b""
+    while i < len(data):
+        n, kind = struct.unpack(">I4s", data[i:i + 8])
+        if kind == b"IDAT":
+            raw += data[i + 8:i + 8 + n]
+        i += 12 + n
+    raw, bpp = zlib.decompress(raw), 3 if ctype == 2 else 4
+    stride, rows, prev = w * bpp, [], bytearray(w * bpp)
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b, c = prev[x], prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append([tuple(line[x:x + 3]) for x in range(0, stride, bpp)])
+        prev = line
+    return rows
+
+
+COLOR_NAMES = {"black": (0, 0, 0), "white": (255, 255, 255), "gray": (128, 128, 128), "red": (220, 40, 40),
+               "orange": (255, 140, 20), "yellow": (240, 220, 30), "green": (40, 160, 50), "teal": (20, 150, 150),
+               "blue": (30, 110, 200), "purple": (150, 90, 200), "pink": (240, 120, 180), "brown": (140, 85, 40)}
+
+
+def color_name(rgb):
+    """A rough everyday name for a pixel colour (by hue for saturated colours, else black/gray/white)."""
+    r, g, b = rgb
+    mx, mn = max(rgb), min(rgb)
+    if mx - mn < 28:
+        return "black" if mx < 60 else "white" if mn > 225 else "gray"
+    return min((n for n in COLOR_NAMES if n not in ("black", "white", "gray")),
+               key=lambda n: sum((a - c) ** 2 for a, c in zip(rgb, COLOR_NAMES[n])))
 
 
 def cap_out(s):

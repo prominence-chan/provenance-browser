@@ -84,9 +84,22 @@ class Mcp(unittest.TestCase):
         self.assertEqual(len(imgs), 1, text)
         self.assertEqual(imgs[0]["mimeType"], "image/jpeg")
         self.assertIn("(200x100 jpeg", text)
+        handle = text.split()[-1]
+        self.assertRegex(handle, r"^shot#\d+$")
+        r, text = self.tool("browser", cmd=f"view {handle}")  # a kept picture comes back as an image again
+        self.assertEqual(len([c for c in r["content"] if c["type"] == "image"]), 1, text)
         r, text = self.tool("browser", cmd="click e999")
         self.assertTrue(r["isError"])
         self.assertIn("unknown ref", text)
+
+    def test_2b_optional_crops_are_lazy(self):
+        from provenance_browser.mcp_server import images, lazy_vision
+        weak = ("vision (2 control(s) without a name): /x/v.jpg (420x240 jpeg, ~135 image tokens) shot#4: Read it if "
+                "the text isn't enough, then act by ref or `click @x,y` (pixels in that image)")
+        self.assertEqual(images("click", weak), [])  # not attached...
+        self.assertIn(": `view shot#4` shows it if the text isn't enough", lazy_vision(weak))  # ...but one call away
+        strong = weak.replace("Read it if the text isn't enough", "look at it")
+        self.assertEqual(lazy_vision(strong), strong)
 
     def test_3_state_shared_with_cli(self):
         self.tool("browser", cmd=f"open {self.url}")

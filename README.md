@@ -50,12 +50,15 @@ provenance-browser find "comments"
 provenance-browser screenshot --region 0,0,800,400
 ```
 
-A target is a ref (`e12`), `find=<words>`, `text=<visible text>`, a CSS selector, or `@x,y` on the last image.
+A target is a ref (`e12`), `find=<words>`, `text=<visible text>` (any frame), a CSS selector, or `shot#3@x,y`: a
+point on a picture the tool gave you.
 `provenance-browser help all` lists every command.
 
 The MCP server (`provenance-browser mcp`) exposes two tools with the same syntax, `browser` and `browser_batch`;
-its whole surface is 491 tokens. Agents with a shell can skip MCP and use the CLI with [SKILL.md](SKILL.md)
-(582 tokens). From Python:
+its whole surface is about 510 tokens. Agents with a shell can skip MCP and use the CLI with [SKILL.md](SKILL.md)
+(about 640 tokens). Every screenshot and crop gets a handle (`shot#3`) and the daemon keeps the last 50, so over MCP
+only the crops that matter are attached; the rest cost one line until `view shot#3`. A host that trims history can
+replace old image blocks with `[image shot#3: view shot#3]` without losing them. From Python:
 
 ```python
 from provenance_browser import Browser
@@ -74,26 +77,36 @@ every run. Pass/fail is decided by what the page actually recorded, not by the a
 |---|---|---|---|---|
 | Public sites (5 tasks) | 15 | 15/15 · 101k tok · 3.1 calls · 20 s | 15/15 · 369k tok · 13.2 calls · 39 s | **3.6×** |
 | Capability gate (11 tasks) | 33 | 33/33 · 136k tok · 4.6 calls · 20 s | 33/33 · 356k tok · 13.8 calls · 46 s | **2.6×** |
-| Hard multi-step (7 tasks) | 21 | 21/21 · 333k tok · 11.7 calls · 42 s | 21/21 · 574k tok · 20.4 calls · 69 s | **1.7×** |
+| Hard multi-step (7 tasks) | 21 | 21/21 · 227k tok · 8.1 calls · 36 s | 21/21 · 574k tok · 20.4 calls · 69 s | **2.5×** |
 
-The hard suite ([bench/](bench/)) chains several awkward things per task, with fresh random answers every run:
+The hard suite ([bench/](bench/)) chains several awkward things per task, with fresh random answers every run.
+Provenance Browser columns: 0.3.0 → this version.
 
 | task | what it involves | Provenance Browser | Claude in Chrome |
 |---|---|---|---|
-| shadow | 4-step wizard in nested shadow roots: custom combobox, icon-only stepper, calendar | 358k · 13.3 calls | 875k · 22.7 calls |
-| iframe | cross-origin frames three deep: lookup, checkboxes, custom dropdown, postMessage | 443k · 15.7 | 713k · 28.7 |
-| canvas | click shapes on a canvas, apply unlabeled SVG tools, save | 419k · 14.7 | 419k · 15.7 |
-| reorder | pointer-event drag reorder of 6 cards, typed-confirmation modal | 418k · 14.0 | 625k · 23.7 |
-| virtual | find one person among 4,000 virtualized rows (no search, duplicate names) | 348k · 12.0 | 550k · 15.3 |
-| debounce | autocomplete with out-of-order replies, async select, a toast that vanishes in 4 s | 187k · 6.7 | 467k · 23.0 |
-| export | hover-intent submenu, CSV download, sum a column | 158k · 5.7 | 373k · 14.0 |
+| shadow | 4-step wizard in nested shadow roots: custom combobox, icon-only stepper, calendar | 358k · 13.3 → 317k · 11.3 calls | 875k · 22.7 calls |
+| iframe | cross-origin frames three deep: lookup, checkboxes, custom dropdown, postMessage | 443k · 15.7 → 261k · 9.7 | 713k · 28.7 |
+| canvas | click shapes on a canvas, apply unlabeled SVG tools, save | 419k · 14.7 → 300k · 10.7 | 419k · 15.7 |
+| reorder | pointer-event drag reorder of 6 cards, typed-confirmation modal | 418k · 14.0 → 184k · 6.7 | 625k · 23.7 |
+| virtual | find one person among 4,000 virtualized rows (no search, duplicate names) | 348k · 12.0 → 152k · 5.0 | 550k · 15.3 |
+| debounce | autocomplete with out-of-order replies, async select, a toast that vanishes in 4 s | 187k · 6.7 → 215k · 7.7 | 467k · 23.0 |
+| export | hover-intent submenu, CSV download, sum a column | 158k · 5.7 → 159k · 5.7 | 373k · 14.0 |
 
-Every hard task passed 3/3 for both tools. Average cost per task: $0.25 vs $0.52.
+Every hard task passed 3/3 for both tools. Average cost per task: $0.20 (0.3.0: $0.25) vs $0.52. A same-day rerun of
+0.3.0 came in at 20/21, 356k tokens and 12.6 calls, so the drop isn't run-to-run drift.
 
-Where it doesn't win: on `canvas` the two tie, since both have to look at pixels. In the first `iframe` round, one
-Provenance Browser run burned 1.46M tokens because `scroll` couldn't reach a dropdown clipped inside a nested
-cross-origin frame, so it opened the frame in its own tab instead. That round also had a fixture bug (any request
-under `api/` counted as a submission), so `iframe` was rerun for both tools. The original rows are still in
+What changed: drag handles (`cursor: grab`) get refs and `drag` prints the new list order; `scroll` and
+`scroll --until` work inside scrollable lists, not just the page; same-named buttons show their row; `text=` finds
+text in any frame; small pages list their short texts on arrival; unnamed icon pairs read as `left of "1"` /
+`right of "1"`; canvas crops carry a labelled grid, clicks on a canvas report the colour they hit, and `shot#N@x,y`
+pins coordinates to one picture. In your Chrome, clicks inside cross-origin frames are now real mouse clicks,
+and a click that doesn't reach its element is retried, then reported.
+
+Where it doesn't win: `virtual` got slower (76 s vs 43 s) because `scroll --until` now walks the list a
+screenful at a time instead of giving up; it still takes the fewest tokens and calls. `debounce` and `export`
+didn't move. In the first `iframe` round, one 0.3.0 run burned 1.46M tokens because `scroll` couldn't reach a dropdown
+clipped inside a nested cross-origin frame. That round also had a fixture bug (any request under `api/` counted as
+a submission), so `iframe` was rerun for both tools. Every run is in
 [bench/results/hard_runs.jsonl](bench/results/hard_runs.jsonl).
 
 Provenance Browser ran headless on its own Chromium with [SKILL.md](SKILL.md) in the prompt; Claude in Chrome
@@ -110,6 +123,8 @@ measured on the pre-release build of the same engine. To reproduce: `python3 ben
 | Local lexical `find`, hints for unnamed icons | Lexical Coupling [2608.21794](https://arxiv.org/abs/2608.21794) |
 | Two tools, batched steps | AgentOccam [2410.13825](https://arxiv.org/abs/2410.13825), CodeAct [2402.01030](https://arxiv.org/abs/2402.01030), WALT [2510.01524](https://arxiv.org/abs/2510.01524) |
 | Marked vision crops (≤640 px) only on demand | VisualWebArena [2401.13649](https://arxiv.org/abs/2401.13649), SeeAct [2401.01614](https://arxiv.org/abs/2401.01614), Set-of-Mark [2310.11441](https://arxiv.org/abs/2310.11441) |
+| Labelled grid over canvases, clicks addressed to a named picture | Axis-Grid scaffold [2509.11548](https://arxiv.org/abs/2509.11548) |
+| Pictures kept as handles, fetched again only when asked | Observation masking [2508.21433](https://arxiv.org/abs/2508.21433), SimpAgent [2507.03730](https://arxiv.org/abs/2507.03730) |
 
 ## Safety
 

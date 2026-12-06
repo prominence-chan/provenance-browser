@@ -21,16 +21,18 @@ Default: chrome when the extension is connected, else own. Same commands and out
                                              truncated; --grep: only the lines with those words (+ a label line)
   {prog} click <target>                  click; prints what changed in view (+ added, ~ changed, - gone)
                                              target = ref (e12), "find=<words>" (the one clear best match, else
-                                             the candidates), "text=<visible text>", a css selector, or @x,y = a
-                                             point in the last picture this tab gave you (screenshot or vision crop;
-                                             --css: viewport css px instead)
+                                             the candidates), "text=<visible text>", a css selector, or
+                                             shot#N@x,y = a point in that picture (screenshot or vision crop; bare
+                                             @x,y: the last one this tab gave you; --css: viewport css px instead)
   {prog} type <ref|css> "<text>" [--submit] [--append]
   {prog} press <key> [ref]               Enter, Escape, Tab, ArrowDown, Control+a ...
   {prog} select <ref> <value|label>
   {prog} check <target> | uncheck <target>   set a checkbox/radio/switch; clicks only if its state differs
-  {prog} hover <target> | upload <ref> <file>... | scroll [down|up|top|bottom|ref] [--px N]
-  {prog} scroll --until "<text>"         keep scrolling (infinite feeds load more) until that text is on the page
-  {prog} drag <from> <to>                drag and drop (HTML5 or mouse-based); prints where the element ended up
+  {prog} hover <target> | upload <ref> <file>... | scroll [down|up|top|bottom|N%|ref] [--px N]
+                                             the page, or the scrollable list in view when the page doesn't scroll
+  {prog} scroll --until "<text>"         keep scrolling (infinite feeds, virtual lists) until that text is there
+  {prog} drag <from> <to>                drag and drop (HTML5 or mouse-based); prints the new order of the list
+                                             (dropped onto an item, the dragged one takes its place) or the section
   {prog} wait <ms|css|"text=...">       wait for a delay, an element or text (--timeout S)
   {prog} batch "click e3" "type e5 'hi' --submit" ...   or   batch '[["click","e3"],["press","Enter"]]'
                                              several steps in one call (stops at the first failure); prints one
@@ -39,6 +41,8 @@ Default: chrome when the extension is connected, else own. Same commands and out
                                              jpeg (png if the path ends .png), long side capped at 1024 px; prints
                                              the path + size + rough image-token cost. --region crops (viewport css
                                              px) = zoom; --marks draws the refs on the elements (set-of-marks)
+  {prog} view shot#N                     a picture this tool gave earlier (screenshots and vision crops are kept
+                                             under shot#N handles); @x,y then refers to it
   {prog} console [--errors] [--clear] [--max N]           console messages + JS errors
   {prog} network [--failed] [--filter S] [--clear] [--max N]   requests: method status type url
   {prog} eval "<js>"                     run JavaScript in the page, print the JSON result
@@ -66,7 +70,8 @@ Cheap first: snapshot/find/text are text; take a screenshot only when layout or 
 --region over a bigger picture. Vision fallback (--vision auto|off, {env}_VISION): when an action fails or
 changes nothing in view, find has no close match, or canvas / svg charts / images without alt text / unnamed controls
 come into view, the output adds one `vision (why): <file>.jpg` line: a downscaled jpeg crop of that region (long side
-<= 640 px, {env}_VISION_MAX) with the refs drawn on it; read it, then act by ref or @x,y. Controls without a
+<= 640 px, {env}_VISION_MAX) with the refs drawn on it (and over a canvas a light grid labelled in crop px); read it,
+then act by ref or shot#N@x,y (a click on a canvas or picture says what colour it landed on). Controls without a
 name are listed with the text of their row (`button (no name, in: Granite Pan)`). Refs stay valid until the page
 changes; a stale ref is re-found by role+name or you get told to snapshot again.
 
@@ -92,11 +97,11 @@ HELP = """{prog}: a browser for agents; tabs and refs survive between calls.{run
   text [target] [--grep "words"] page text (# = heading); --grep: matching lines only ("a b|c")
   click <target>   type <target> "<text>" [--submit]   select <target> <option>   press <key> [target]
   check|uncheck <target>         idempotent toggle (safe to batch blind)
-  hover <target>   drag <from> <to>   scroll [down|up|target] [--until "text"]
-  snapshot [--all]   back   wait <ms|text=...>   eval "<js>"   screenshot [--region ...]
+  hover <target>   drag <from> <to>   scroll [down|up|N%|target] [--until "text"]
+  snapshot [--all]   back   wait <ms|text=...>   eval "<js>"   screenshot [--region ...]   view shot#N
   batch "<step>" "<step>" ...    several steps in one call; stops on error, prints final diff
-target: ref (e12), find=<words>, text=<str>, css, or @x,y (pixels of last image).
-On `vision (why): <file>.jpg` (error, no-op, canvas/unnamed icons), Read the marked crop and act by ref or @x,y.
+target: ref (e12), find=<words>, text=<str>, css, or shot#N@x,y (pixels of that image; @x,y: the last).
+On `vision (why): <file>.jpg shot#N` (error, no-op, canvas/unnamed icons), Read the crop; act by ref or shot#N@x,y.
 Chain known steps in one call:
   {prog} batch "open en.wikipedia.org" "type 'find=search box' 'Ada Lovelace' --submit" "text --grep born"
 Actions auto-wait and print diffs (+/~/-); no extra wait/snapshot needed. `help all`: every flag.

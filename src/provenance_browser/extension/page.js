@@ -2,14 +2,15 @@
 // every frame). Defines globalThis.__bpy once per document; both sides call __bpy[fn](arg). Refs live in the DOM
 // as data-bref="e12" (frame-local; the daemon prefixes subframe refs as f1e12).
 (() => {
-  const V = 8;
+  const V = 9;
   if (globalThis.__bpy && globalThis.__bpy.v === V) return;
   const B = {v: V};
   const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],'
     + '[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=menuitemcheckbox],'
     + '[role=menuitemradio],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[role=slider],'
     + '[role=spinbutton],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"]),[draggable=true],h1,h2,h3';
-  // plain elements that are clickable only by script (custom dropdowns, calendar days): found by cursor: pointer
+  // plain elements that are clickable only by script (custom dropdowns, calendar days): found by cursor: pointer;
+  // drag handles by cursor: grab / move
   const CAND = 'div,span,li,td,th,img,svg,i,p,label,dt,dd,tr,section,article';
   const HAS_CONTROL = 'a[href],button,input,select,textarea,[role=button],[role=link],[role=checkbox],[role=switch]';
   // open shadow roots (and closed ones where the extension's content-script API can see them)
@@ -39,6 +40,15 @@
     if (el) return el;
     for (const s of shadowRoots()) { const e = s.querySelector(sel); if (e) return e; }
     return null;
+  };
+  const deepFromPoint = (x, y) => {  // elementFromPoint that looks into shadow roots
+    let top = document.elementFromPoint(x, y);
+    for (let i = 0; top && i < 10; i++) {
+      const s = sroot(top); if (!s || !s.elementFromPoint) break;
+      const inner = s.elementFromPoint(x, y); if (!inner || inner === top) break;
+      top = inner;
+    }
+    return top;
   };
   const parentOf = el => el.parentElement || (el.parentNode && el.parentNode.host) || null;  // crosses shadow roots
   const closestDeep = (el, sel) => {
@@ -146,6 +156,26 @@
     }
     return '';
   };
+  // An unnamed control's nearest labelled neighbour and which side of it the control sits: steppers ("-" left of
+  // "1"), calendar arrows (right of "July 2027"), so icon-only buttons can be told apart without a picture.
+  const nearOf = el => {
+    const r = el.getBoundingClientRect();
+    for (const dir of [1, -1]) {
+      let s = el;
+      for (let k = 0; k < 3; k++) {
+        s = dir > 0 ? s.nextElementSibling : s.previousElementSibling;
+        if (!s) break;
+        const t = txt(s.innerText || sroot(s) && shadowText(sroot(s)) || '');
+        if (!t) continue;
+        if (t.length > 30 || s.matches(SEL)) break;
+        const q = s.getBoundingClientRect(), dx = (q.left + q.right - r.left - r.right) / 2,
+              dy = (q.top + q.bottom - r.top - r.bottom) / 2;
+        return (Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'left of' : 'right of') : (dy > 0 ? 'above' : 'below'))
+          + ' "' + t + '"';
+      }
+    }
+    return '';
+  };
   const sensitiveOf = el => {
     if (el.tagName === 'INPUT' && el.type === 'password') return 'password';
     const s = [el.name, el.id, el.getAttribute('autocomplete'), el.getAttribute('aria-label'),
@@ -166,7 +196,7 @@
                       cw: document.documentElement.scrollWidth, ch: document.documentElement.scrollHeight});
   // give a css / text match a ref (so the debugger path can act on it like any snapshot element)
   B.tag = (a) => {
-    let el = null;
+    let el = null, score = 0;
     try {
       if (a.css) el = deepOne(a.css);
       else {
@@ -180,12 +210,13 @@
           if (score < bestLen) { best = c; bestLen = score; }
         }
         el = best;
+        score = bestLen;
       }
     } catch (e) { return {error: String(e)}; }
     if (!el) return null;
     let ref = el.getAttribute('data-bref');
     if (!ref || !/^e\d+$/.test(ref)) { ref = 'e' + (next++); el.setAttribute('data-bref', ref); }
-    return {ref, doc: B.doc, role: roleOf(el), name: nameOf(el)};
+    return {ref, doc: B.doc, role: roleOf(el), name: nameOf(el), score};
   };
 
   // Interactive elements + h1-h3, in DOM order. inView = intersects the viewport grown by `margin` px.
@@ -197,15 +228,17 @@
     let probed = 0;
     for (const el of deepAll(SEL + ',' + CAND, roots)) {
       if (isUI(el)) continue;
+      let cur = '';
       if (!el.matches(SEL)) {  // a plain element: keep it only if it looks clickable (outermost cursor: pointer)
-        if (probed++ > 4000 || getComputedStyle(el).cursor !== 'pointer') continue;
+        cur = probed++ > 4000 ? '' : getComputedStyle(el).cursor;
+        if (!/^(pointer|grab|move)$/.test(cur)) continue;
         const p = parentOf(el);
-        if (p && p.nodeType === 1 && getComputedStyle(p).cursor === 'pointer') continue;
+        if (p && p.nodeType === 1 && getComputedStyle(p).cursor === cur) continue;
         if (closestDeep(p || el, SEL) || el.querySelector(HAS_CONTROL)) continue;
         if (el.tagName === 'LABEL' && (el.control || el.htmlFor)) continue;
         const rr = el.getBoundingClientRect();
-        if (rr.width < 6 || rr.height < 6 || !txt(el.innerText || '') && !el.querySelector('svg,img') &&
-            !/^(IMG|SVG)$/i.test(el.tagName)) continue;
+        if (rr.width < 6 || rr.height < 6 || cur === 'pointer' && !txt(el.innerText || '') &&
+            !el.querySelector('svg,img') && !/^(IMG|SVG)$/i.test(el.tagName)) continue;  // css-drawn grips count
       }
       const role = roleOf(el);
       const isFile = el.tagName === 'INPUT' && el.type === 'file';
@@ -230,7 +263,8 @@
       used.add(ref);
       item.ref = ref;
       els.push([item, el]);
-      if (el.getAttribute('draggable') === 'true' && role === 'clickable') item.role = 'draggable';
+      if ((el.getAttribute('draggable') === 'true' || cur === 'grab' || cur === 'move') && role === 'clickable')
+        item.role = 'draggable';
       const flags = [];
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') flags.push('disabled');
       if (!vis) flags.push('hidden');
@@ -262,6 +296,7 @@
     let nctx = 0;
     for (const [it, el] of els) {
       if (nctx > 250) break;
+      if (!it.name && (it.role === 'button' || it.role === 'clickable')) { const n = nearOf(el); if (n) it.near = n; }
       if (it.name && cnt.get(it.role + '|' + it.name) < 2) continue;
       const c = ctxOf(el, it.name);
       if (c) { it.ctx = c; nctx++; }
@@ -288,9 +323,13 @@
       k++;
       const s = n.nodeValue.trim();
       if (!s) continue;
-      const el = n.parentElement;
+      let el = n.parentElement;
       if (!el || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION)$/.test(el.tagName) || isUI(el)) continue;
       if (closestDeep(el, INTERACTIVE)) continue;
+      // inline markup (<b>, <span>, <em>) belongs to its block: "Order ORD-123 Delivered" stays one line, in order
+      for (let d = 0; d < 3 && el.parentElement && el.parentElement !== document.body
+           && /^(B|STRONG|EM|I|SPAN|CODE|SMALL|MARK|SUB|SUP|U|S|ABBR|TIME|DATA|Q|KBD|VAR)$/.test(el.tagName)
+           && getComputedStyle(el).display === 'inline'; d++) el = el.parentElement;
       if (!per.has(el)) {
         if (per.size >= 300) break;
         const r = el.getBoundingClientRect();
@@ -367,16 +406,22 @@
       el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
       r = el.getBoundingClientRect();
     }
-    const x = r.left + Math.min(r.width / 2, Math.max(1, r.width - 1)), y = r.top + Math.min(r.height / 2, r.height - 1);
-    let top = document.elementFromPoint(x, y);
-    for (let i = 0; top && i < 10; i++) {  // into shadow roots
-      const s = sroot(top); if (!s || !s.elementFromPoint) break;
-      const inner = s.elementFromPoint(x, y); if (!inner || inner === top) break;
-      top = inner;
-    }
     const inside = (a, b) => { for (let n = b; n; n = parentOf(n)) if (n === a) return true; return false; };
+    const hits = (x, y) => {
+      let top = deepFromPoint(x, y);
+      return [top, !top || top === el || inside(el, top) || inside(top, el)
+                   || !!(el.labels && [...el.labels].some(l => l.contains(top)))];
+    };
+    let x = r.left + Math.min(r.width / 2, Math.max(1, r.width - 1)), y = r.top + Math.min(r.height / 2, r.height - 1);
+    let [top, ok] = hits(x, y);
+    if (!ok) {  // clipped by a scrolling container, or under a sticky header: bring it to the middle and look again
+      el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+      r = el.getBoundingClientRect();
+      x = r.left + Math.min(r.width / 2, Math.max(1, r.width - 1)); y = r.top + Math.min(r.height / 2, r.height - 1);
+      [top, ok] = hits(x, y);
+    }
     let covered = '';
-    if (top && top !== el && !inside(el, top) && !inside(top, el) && !(el.labels && [...el.labels].some(l => l.contains(top)))) {
+    if (!ok) {
       covered = (top.tagName.toLowerCase() + (top.id ? '#' + top.id : '') + ' "' + txt(top.innerText).slice(0, 40) + '"');
       // the controls of whatever covers it (a cookie banner's "Accept", a dialog's "Close"), so it can be dismissed
       let box = closestDeep(top, '[role=dialog],[role=alertdialog],dialog,[aria-modal=true]') || top;
@@ -416,12 +461,48 @@
   B.box = (ref) => { const el = get(ref); if (!el) return null; const r = el.getBoundingClientRect();
                      return {x: r.left, y: r.top, w: r.width, h: r.height}; };
 
+  // Did a mouse click reach the element? arm() before dispatching it, fired() after.
+  let armed = null;
+  for (const t of ['pointerdown', 'mousedown', 'click'])
+    addEventListener(t, e => { if (armed && e.composedPath().includes(armed.el)) armed.hit = true; }, true);
+  B.arm = (a) => { const el = get(a.ref); armed = el ? {el, hit: false} : null; return !!el; };
+  B.fired = () => (armed ? armed.hit : null);
+  // An iframe of this document (matched by url, else by size) as a click target: the point (frame px) in this
+  // document's viewport px, scrolled into view, and whether something covers it there.
+  B.frameAt = (a) => {
+    const all = deepAll('iframe,frame').filter(visible), norm = u => (u || '').split('#')[0];
+    let hits = all.filter(f => norm(f.src) === norm(a.url));
+    if (hits.length !== 1) {
+      const bySize = (hits.length ? hits : all).filter(f => Math.abs(f.clientWidth - a.w) <= 2 && Math.abs(f.clientHeight - a.h) <= 2);
+      if (bySize.length !== 1) return null;
+      hits = bySize;
+    }
+    const f = hits[0];
+    const at = () => { const r = f.getBoundingClientRect(), s = getComputedStyle(f);
+      return [r.left + f.clientLeft + parseFloat(s.paddingLeft) + a.x, r.top + f.clientTop + parseFloat(s.paddingTop) + a.y]; };
+    let [x, y] = at();
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
+      f.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+      [x, y] = at();
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
+        scrollBy(x < 0 || x >= innerWidth ? x - innerWidth / 2 : 0, y < 0 || y >= innerHeight ? y - innerHeight / 2 : 0);
+        [x, y] = at();
+      }
+    }
+    const top = deepFromPoint(x, y);
+    const covered = top && top !== f ? top.tagName.toLowerCase() + (top.id ? '#' + top.id : '') + ' "'
+      + txt(top.innerText).slice(0, 40) + '"' : '';
+    return {x, y, covered};
+  };
   B.click = (a) => {  // synthetic click: subframes the debugger can't reach by coordinates
     const el = get(a.ref); if (!el) return null;
     el.scrollIntoView({block: 'center', behavior: 'instant'});
     if (el.focus) el.focus();
-    const o = {bubbles: true, cancelable: true, view: window, button: a.right ? 2 : 0};
-    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) el.dispatchEvent(new MouseEvent(t, o));
+    const r = el.getBoundingClientRect();
+    const o = {bubbles: true, cancelable: true, composed: true, view: window, button: a.right ? 2 : 0,
+               clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerType: 'mouse', isPrimary: true};
+    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+      el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, o) : new MouseEvent(t, o));
     if (a.right) el.dispatchEvent(new MouseEvent('contextmenu', o));
     else { el.click(); if (a.double) { el.click(); el.dispatchEvent(new MouseEvent('dblclick', o)); } }
     return true;
@@ -485,24 +566,29 @@
 
   B.scroll = (a) => {
     if (a.ref) { const el = get(a.ref); if (!el) return null; el.scrollIntoView({block: 'center', behavior: 'instant'}); }
-    else if (a.where === 'top') scrollTo(0, 0);
-    else if (a.where === 'bottom') scrollTo(0, document.documentElement.scrollHeight);
     else {
-      const dy = (a.px || Math.round(innerHeight * 0.85)) * (a.where === 'up' ? -1 : 1);
-      // scroll the page, or the biggest scrollable container when the page itself doesn't scroll
-      const before = scrollY;
-      scrollBy(0, dy);
-      if (scrollY === before) {
-        let best = null, area = 0;
-        for (const el of document.querySelectorAll('main, [role=main], div, section')) {
+      // the page, or the biggest scrollable container in view when the page itself doesn't scroll (virtual lists)
+      const pageMax = document.documentElement.scrollHeight - innerHeight;
+      let box = null;
+      if (pageMax < 40) {
+        let area = 0;
+        for (const el of deepAll('main,[role=main],[role=grid],[role=list],[role=listbox],div,section,ul,ol,table,tbody')) {
           if (el.scrollHeight - el.clientHeight < 40) continue;
           const s = getComputedStyle(el).overflowY;
           if (s !== 'auto' && s !== 'scroll') continue;
           const r = el.getBoundingClientRect(), ar = r.width * r.height;
-          if (ar > area) { best = el; area = ar; }
+          if (r.bottom > 0 && r.top < innerHeight && ar > area) { box = el; area = ar; }
         }
-        if (best) best.scrollBy(0, dy);
       }
+      const h = box ? box.clientHeight : innerHeight;
+      const max = box ? box.scrollHeight - box.clientHeight : pageMax;
+      if (a.frac != null) { const y = Math.round(max * Math.min(1, Math.max(0, a.frac)));
+                            box ? box.scrollTo(0, y) : scrollTo(scrollX, y); }
+      else if (a.where === 'top') box ? box.scrollTo(0, 0) : scrollTo(0, 0);
+      else if (a.where === 'bottom') box ? box.scrollTo(0, box.scrollHeight) : scrollTo(0, document.documentElement.scrollHeight);
+      else { const dy = (a.px || Math.round(h * 0.85)) * (a.where === 'up' ? -1 : 1);
+             box ? box.scrollBy(0, dy) : scrollBy(0, dy); }
+      if (box) return [Math.round(box.scrollTop), Math.max(0, max)];
     }
     return [Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - innerHeight)];
   };
@@ -531,6 +617,23 @@
         + `background:hsl(${hue} 90% 35%);color:#fff;font:bold 11px/13px monospace;padding:0 2px`;
       sh.append(b, l);
       n++;
+    }
+    if (a && a.grid) {  // a light grid over a box, labelled in picture px from the picture's top left (what
+      // `click @x,y` takes): a line every a.grid.step px
+      const [gx0, gy0, gx1, gy1] = a.grid.box, [ox, oy] = a.grid.origin, k = a.grid.scale, st = a.grid.step;
+      const line = (x, y, w, h, lx, ly, v) => {
+        const ln = document.createElement('div'), lb = document.createElement('div');
+        ln.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:${w}px;height:${h}px;`
+          + (w ? 'border-top' : 'border-left') + ':1px dashed rgba(0,90,255,.4)';
+        lb.textContent = v;
+        lb.style.cssText = `position:fixed;left:${lx}px;top:${ly}px;font:10px/11px monospace;color:#0047d6;`
+          + 'background:rgba(255,255,255,.8)';
+        sh.append(ln, lb);
+      };
+      for (let v = Math.ceil((gx0 - ox) * k / st) * st; ox + v / k < gx1; v += st)
+        if (ox + v / k > gx0 + 2) line(ox + v / k, gy0, 0, gy1 - gy0, ox + v / k + 2, gy0 + 1, v);
+      for (let v = Math.ceil((gy0 - oy) * k / st) * st; oy + v / k < gy1; v += st)
+        if (oy + v / k > gy0 + 2) line(gx0, oy + v / k, gx1 - gx0, 0, gx0 + 1, oy + v / k + 1, v);
     }
     (document.body || document.documentElement).appendChild(host);
     return n;
@@ -599,6 +702,20 @@
     return {html5: true};
   };
 
+  // The list an element sits in (siblings that look alike: cards, rows, items) as short texts + its index, for drags.
+  B.order = (ref) => {
+    const el = get(ref); if (!el) return null;
+    for (let a = el, d = 0; a && d < 8; d++, a = parentOf(a)) {
+      const p = parentOf(a); if (!p || p === document.body || p.nodeType !== 1) break;
+      const sib = [...p.children].filter(c => c.tagName === a.tagName && c.className === a.className && visible(c));
+      if (sib.length >= 3 && sib.includes(a)) {
+        const r = a.getBoundingClientRect();
+        return {index: sib.indexOf(a), items: sib.slice(0, 15).map(c => txt(c.innerText || '').slice(0, 40)),
+                more: Math.max(0, sib.length - 15), box: [r.left, r.top, r.width, r.height]};
+      }
+    }
+    return null;
+  };
   B.scrollTo = (a) => { scrollTo(Math.max(0, a.x), Math.max(0, a.y)); return [scrollX, scrollY]; };
   // The heading/label of the group an element sits in now (a kanban column, a form section): for drag results.
   B.where = (ref) => {

@@ -4,7 +4,7 @@ while `setup chrome` waits, and the ChromeTarget that runs commands only in the 
 import base64, hashlib, json, os, re, secrets, socket, struct, threading, time, urllib.parse
 
 from . import config as cfg
-from .actions import Target, covered_msg, key_events, refuse_sensitive
+from .actions import PCT_RE, Target, covered_msg, key_events, refuse_sensitive, scroll_arg
 from .pairing import hm, load_pair_window, read_pair, save_pair_window, write_pair
 from .util import UserError, check_files, clip, normalize_url
 from .vision import POINT_RE
@@ -34,6 +34,7 @@ class ChromeTarget(Target):
         self.saved = []
         self.dl_lines = []
         self.urls = {}  # pid -> last known url
+        self.frame_tree = {}  # pid -> {frameId: (parent frameId, url)} as of the last all-frames call
 
     def ext(self, op, timeout=30, **params):
         params = {k: v for k, v in params.items() if v is not None}
@@ -119,6 +120,7 @@ class ChromeTarget(Target):
 
     def frames_call(self, pid, fn, arg=None):
         res = self.ext("frames", tabId=self.cid(pid), fn=fn, arg=arg)
+        self.frame_tree[pid] = {r["frameId"]: (r.get("parent"), r.get("url", "")) for r in res}
         return [(r["frameId"], r.get("url", ""), r["frameId"] == 0, r["result"]) for r in res]
 
     def frame_call(self, pid, fkey, fn, arg=None):
@@ -262,6 +264,42 @@ class ChromeTarget(Target):
             raise UserError(covered_msg(desc, p, self.refs, pid, info["fkey"], info.get("doc")))
         return p
 
+    def frame_point(self, pid, fkey, p, desc, opts):
+        """A point in a subframe (its own viewport px) -> the tab's viewport px, through every parent frame (each
+        scrolled so the point shows); None when the frame chain can't be matched (then a page-level click is used)."""
+        x, y, f = p["x"], p["y"], fkey
+        tree = self.frame_tree.get(pid) or {}
+        if f not in tree:
+            self.frames_call(pid, "check", {"ref": "_"})
+            tree = self.frame_tree.get(pid) or {}
+        for _ in range(10):
+            if f == 0:
+                return x, y
+            parent, url = tree.get(f, (None, ""))
+            if parent is None or parent < 0:
+                return None
+            m = self.frame_call(pid, f, "metrics")
+            r = self.try_call(pid, parent, "frameAt", {"url": url, "w": m["vw"], "h": m["vh"], "x": x, "y": y})
+            if not r:
+                return None
+            if r.get("covered") and not opts.get("force"):
+                raise UserError(f"{desc} is covered by {r['covered']}: close that first, or rerun with --force")
+            x, y, f = r["x"], r["y"], parent
+        return None
+
+    def mouse_clicked(self, pid, fkey, ref, x, y, opts):
+        """A trusted click at (x, y); True if it reached the element (or the page went away), False if it didn't."""
+        armed = self.try_call(pid, fkey, "arm", {"ref": ref})
+        button = "right" if opts.get("right") else "left"
+        base = {"x": x, "y": y, "button": button}
+        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        for n in ((1, 2) if opts.get("double") else (1,)):
+            self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mousePressed", "clickCount": n})
+            self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mouseReleased", "clickCount": n})
+        if not armed:
+            return True
+        return self.try_call(pid, fkey, "fired") is not False
+
     def cmd_click(self, args, opts):
         if not args:
             raise UserError('usage: click <ref|css|"text=..."|@x,y>')
@@ -270,23 +308,26 @@ class ChromeTarget(Target):
         pid = self.pid_for(opts)
         info, desc = self.target_ref(pid, args[0])
         before = self.urls.get(pid, "")
+        fkey, ref = info["fkey"], info["local"]
         try:
-            href = "" if opts.get("right") else self.frame_call(pid, info["fkey"], "navHref", info["local"]) or ""
+            href = "" if opts.get("right") else self.frame_call(pid, fkey, "navHref", ref) or ""
         except Exception:
             href = ""
-        if info["fkey"] == 0:
+        what = f"clicked {desc}"
+        p = self._point(pid, info, desc, opts)
+        xy = (p["x"], p["y"]) if fkey == 0 else self.frame_point(pid, fkey, p, desc, opts)
+        ok = bool(xy) and self.mouse_clicked(pid, fkey, ref, xy[0], xy[1], opts)
+        if xy and not ok:  # something moved (a late layout shift, an animation): aim again once
             p = self._point(pid, info, desc, opts)
-            button = "right" if opts.get("right") else "left"
-            base = {"x": p["x"], "y": p["y"], "button": button}
-            self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": p["x"], "y": p["y"]})
-            for n in ((1, 2) if opts.get("double") else (1,)):
-                self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mousePressed", "clickCount": n})
-                self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mouseReleased", "clickCount": n})
-        else:
-            if not self.frame_call(pid, info["fkey"], "click", {"ref": info["local"], "right": bool(opts.get("right")),
-                                                                "double": bool(opts.get("double"))}):
+            xy = (p["x"], p["y"]) if fkey == 0 else self.frame_point(pid, fkey, p, desc, opts)
+            ok = bool(xy) and self.mouse_clicked(pid, fkey, ref, xy[0], xy[1], opts)
+        if not ok:  # no mouse path to it: the page-level event (what a script's el.click() does)
+            if not self.frame_call(pid, fkey, "click", {"ref": ref, "right": bool(opts.get("right")),
+                                                        "double": bool(opts.get("double"))}):
                 raise UserError(f"{desc} is gone: run `snapshot` again")
-        return self.after(pid, before, f"clicked {desc}", opts, href=href)
+            if xy:
+                what += " (the mouse click didn't reach it; sent as a page event)"
+        return self.after(pid, before, what, opts, href=href)
 
     def cmd_hover(self, args, opts):
         if not args:
@@ -295,10 +336,11 @@ class ChromeTarget(Target):
             return self.at_point(args, opts, "hover")
         pid = self.pid_for(opts)
         info, desc = self.target_ref(pid, args[0])
-        if info["fkey"] != 0:
-            raise UserError("hover works on main-frame elements in the user's Chrome")
         p = self._point(pid, info, desc, {"force": True})
-        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": p["x"], "y": p["y"]})
+        xy = (p["x"], p["y"]) if info["fkey"] == 0 else self.frame_point(pid, info["fkey"], p, desc, {"force": True})
+        if not xy:
+            raise UserError("couldn't place that frame on the page to hover in it (use click, or a ref in the main frame)")
+        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": xy[0], "y": xy[1]})
         return self.after(pid, self.urls.get(pid, ""), f"hovering {desc}", opts)
 
     def cmd_type(self, args, opts):
@@ -359,8 +401,8 @@ class ChromeTarget(Target):
         if opts.get("until"):
             what = self.scroll_until(pid, str(opts["until"]), opts)
             return "\n".join([what] + self.update(pid))
-        if where in ("down", "up", "top", "bottom"):
-            y, h = self.frame_call(pid, 0, "scroll", {"where": where, "px": int(opts.get("px") or 0)})
+        if where in ("down", "up", "top", "bottom") or PCT_RE.fullmatch(where):
+            y, h = self.frame_call(pid, 0, "scroll", scroll_arg(where, int(opts.get("px") or 0)))
         else:
             info, desc = self.target_ref(pid, where)
             r = self.frame_call(pid, info["fkey"], "scroll", {"ref": info["local"]})
@@ -368,6 +410,7 @@ class ChromeTarget(Target):
                 raise UserError(f"{desc} is gone: run `snapshot` again")
             y, h = r
         time.sleep(0.3)
+        self.wait_busy(pid, 3)
         what = f"scrolled {where}: {round(100 * y / h) if h else 100}% down"
         if opts.get("quiet") or opts.get("no-snap"):
             return what + " (snapshot again for new elements)"

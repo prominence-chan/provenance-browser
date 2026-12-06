@@ -279,8 +279,9 @@ const OPS = {
     if (fn !== 'indicator') await glow(tabId);
     const frames = await chrome.webNavigation?.getAllFrames?.({tabId}).catch(() => null);
     const res = await call(tabId, fn, arg, frameIds);
-    const urls = new Map((frames || []).map(f => [f.frameId, f.url]));
-    return res.map(r => ({...r, url: urls.get(r.frameId) || ''})).sort((a, b) => a.frameId - b.frameId);
+    const fr = new Map((frames || []).map(f => [f.frameId, f]));
+    return res.map(r => ({...r, url: (fr.get(r.frameId) || {}).url || '', parent: (fr.get(r.frameId) || {}).parentFrameId}))
+      .sort((a, b) => a.frameId - b.frameId);
   },
   async cdp({tabId, method, params}) {
     if (!CDP_ALLOWED.has(method)) throw new Error(`cdp method ${method} isn't allowed`);

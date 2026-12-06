@@ -23,18 +23,19 @@ MODEL = os.environ.get("BENCH_MODEL", "claude-opus-5-5")
 SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
 NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
 LOG_LOCK = threading.Lock()
-# The published numbers: tag "hard", except the iframe task, rerun as "hard-iframe2" after a fixture fix (the first
-# version counted any request under api/ as a submitted return, so one agent's read-only probes overwrote a correct
-# submission). The original iframe rows stay in the log.
-PUBLISHED = ("hard", {"iframe": "hard-iframe2"})
+# The published numbers, per config: Provenance Browser from "hard-0.3.1" (this release; the 0.3.0 runs are tagged
+# "hard" and "base-0.3.0", a same-day rerun of 0.3.0). Claude in Chrome from "hard", except the iframe task, rerun as
+# "hard-iframe2" after a fixture fix (the first version counted any request under api/ as a submitted return, so one
+# agent's read-only probes overwrote a correct submission). Every row stays in the log.
+PUBLISHED = {"pb": ("hard-0.3.1", {}), "cic": ("hard", {"iframe": "hard-iframe2"})}
 
 
 def load(tags=None):
     recs = [json.loads(l) for l in open(RUNS)] if os.path.exists(RUNS) else []
     if tags:
         return [r for r in recs if r["tag"] in tags]
-    base, over = PUBLISHED
-    return [r for r in recs if (r["tag"] == over.get(r["task"], base))]
+    return [r for r in recs if r["config"] in PUBLISHED
+            and r["tag"] == PUBLISHED[r["config"]][1].get(r["task"], PUBLISHED[r["config"]][0])]
 
 
 def skill():

@@ -1,7 +1,7 @@
 """Command logic shared by both targets (the user's Chrome and the private Playwright browser): observation
 (snapshot/find/text), ref resolution (refs, find=, text=, css, @x,y), actions that print only what changed,
 check/uncheck, drag, scroll --until, screenshots, logs, and batch parsing. Subclasses provide the primitives."""
-import base64, json, os, re, shlex, time
+import base64, collections, json, os, re, shlex, time
 
 from . import config as cfg
 from .args import parse
@@ -11,7 +11,8 @@ from .vision import POINT_RE, VisionMixin
 
 ACTIONS = {"click", "type", "select", "check", "uncheck", "hover", "press", "drag", "upload", "download", "scroll"}
 EXPECT_CHANGE = {"click", "check", "uncheck", "select", "drag"}
-READS = {"snapshot", "text", "find", "eval", "screenshot", "tabs", "console", "network", "downloads", "status"}
+READS = {"snapshot", "text", "find", "eval", "screenshot", "view", "tabs", "console", "network", "downloads",
+         "status"}
 
 CAPTCHA_FRAME = re.compile(r"recaptcha/(?:api2|enterprise)/(?:anchor|bframe)|hcaptcha\.com|challenges\.cloudflare\.com"
                            r"|captcha-delivery\.com|arkoselabs\.com|funcaptcha|geo\.captcha|/px-captcha", re.I)
@@ -80,6 +81,9 @@ class Target(VisionMixin):
         self.last_img = {}  # pid -> {"x0", "y0" (page css px of the image's top left), "s" (image px per css px), "url"}
         self.vis_seen = {}  # pid -> (doc, set of visual/unnamed keys already offered as a picture)
         self.acted = []     # refs the current command acted on (for a crop around them)
+        self.last_at = None  # what the last @x,y landed on
+        self.shots = collections.OrderedDict()  # "shot#3" -> (path, pid, last_img entry): pictures, fetched on demand
+        self.shot_n = 0
         self.unchanged = False
 
     # --- primitives
@@ -95,6 +99,13 @@ class Target(VisionMixin):
     def main_key(self, pid):
         raise NotImplementedError
 
+    def try_call(self, pid, fkey, fn, arg=None):
+        """frame_call for page helpers an older extension build may not have yet: None instead of an error."""
+        try:
+            return self.frame_call(pid, fkey, fn, arg)
+        except Exception:
+            return None
+
     def cdp(self, pid, method, params=None):
         raise NotImplementedError
 
@@ -103,6 +114,34 @@ class Target(VisionMixin):
 
     def head(self, pid):
         raise NotImplementedError
+
+    def keep_shot(self, path, pid, img=None):
+        """Remember a picture under a short handle (`view shot#3` shows it again, and makes @x,y refer to it)."""
+        self.shot_n += 1
+        h = f"shot#{self.shot_n}"
+        self.shots[h] = (path, pid, img)
+        while len(self.shots) > 50:
+            self.shots.popitem(last=False)
+        return h
+
+    def cmd_view(self, args, opts):
+        if not args:
+            raise UserError("usage: view shot#N   (a picture this tool gave earlier)")
+        h = args[0] if args[0].startswith("shot#") else f"shot#{args[0].lstrip('#')}"
+        if h not in self.shots:
+            raise UserError(f"no {h} (kept: the last {len(self.shots)} pictures, " +
+                            (f"{next(iter(self.shots))}..{next(reversed(self.shots))})" if self.shots else "none)"))
+        path, pid, img = self.shots[h]
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            raise UserError(f"{h} is gone from disk ({path})")
+        if img and pid in self.live_pids():
+            self.last_img[pid] = img
+        W, H = img_size(data)
+        fmt = "png" if path.lower().endswith(".png") else "jpeg"
+        return f"{path} ({W}x{H} {fmt}, ~{img_tokens(W, H)} image tokens) {h}"
 
     def forget(self, pid):
         for k in [k for k in self.refs if k[0] == pid]:
@@ -249,7 +288,7 @@ class Target(VisionMixin):
         self.unchanged = False
         lines = [what] + self.update(pid)
         cmd = what.split(" ", 1)[0]
-        if self.unchanged and "(now under" in what:  # a drag that moved the element: that's the change
+        if self.unchanged and ("(now under" in what or "(order now:" in what):  # a drag that moved it: the change
             lines = [ln for ln in lines if ln != "(nothing changed in view)"]
         elif self.unchanged and (cmd in ("clicked", "checked", "unchecked", "selected", "dragged") or "+ Enter" in what
                                or what.startswith("pressed Enter")):
@@ -367,20 +406,36 @@ class Target(VisionMixin):
             v["seen"][item_key(hits[0][0])] = fmt_item(hits[0][0], st["url"])
         return hits[0][0]["ref"]
 
+    def frame_ref(self, pid, fkey, local):
+        """The agent-facing ref of a frame-local one (e5 in the main frame, f2e5 in a subframe)."""
+        if fkey == self.main_key(pid):
+            return local
+        pre = self.prefixes.setdefault(pid, {})
+        if fkey not in pre:
+            pre[fkey] = f"f{len(pre) + 1}"
+        return pre[fkey] + local
+
     def target_ref(self, pid, target):
         target = self.fuzzy(pid, target)
         if REF_RE.fullmatch(target):
             return self.resolve(pid, target)
-        q = {"text": target[5:].strip().strip('"')} if target.startswith("text=") else {"css": target}
-        r = self.frame_call(pid, self.main_key(pid), "tag", q)
+        main = self.main_key(pid)
+        if target.startswith("text="):  # visible text in any frame: the tightest match, main frame on a tie
+            q = {"text": target[5:].strip().strip('"')}
+            hits = [(r.get("score", 0), not is_main, fk, r) for fk, _, is_main, r in self.frames_call(pid, "tag", q)
+                    if isinstance(r, dict) and r.get("ref")]
+            fkey, r = (min(hits, key=lambda h: h[:2])[2:] if hits else (main, None))
+        else:
+            fkey, r = main, self.frame_call(pid, main, "tag", {"css": target})
         if isinstance(r, dict) and r.get("error"):
             raise UserError(f"bad selector {target!r}: {clip(r['error'], 200)}")
         if not r:
             raise UserError(f"nothing matches {target!r} (use a ref from `snapshot`/`find`, a css selector, or text=...)")
-        info = {"fkey": self.main_key(pid), "local": r["ref"], "role": r["role"], "name": r["name"], "doc": r["doc"]}
-        self.refs[(pid, r["ref"])] = info
-        self.acted = [r["ref"]]
-        return info, f'{target} ({r["ref"]} {r["role"]} "{clip(r["name"], 40)}")'
+        ref = self.frame_ref(pid, fkey, r["ref"])
+        info = {"fkey": fkey, "local": r["ref"], "role": r["role"], "name": r["name"], "doc": r["doc"]}
+        self.refs[(pid, ref)] = info
+        self.acted = [ref]
+        return info, f'{target} ({ref} {r["role"]} "{clip(r["name"], 40)}")'
 
     def cmd_screenshot(self, args, opts):
         pid = self.pid_for(opts)
@@ -445,10 +500,11 @@ class Target(VisionMixin):
         with open(path, "wb") as f:
             f.write(data)
         W, H = img_size(data)
+        img = None
         if not full:
-            self.last_img[pid] = {"x0": x, "y0": y, "s": W / w if w else 1, "url": nohash(self.url_of(pid))}
+            img = self.last_img[pid] = {"x0": x, "y0": y, "s": W / w if w else 1, "url": nohash(self.url_of(pid))}
         note = f", {marks} refs marked" if opts.get("marks") else ""
-        return f"{path} ({W}x{H} {fmt}, ~{img_tokens(W, H)} image tokens{note})"
+        return f"{path} ({W}x{H} {fmt}, ~{img_tokens(W, H)} image tokens{note}) {self.keep_shot(path, pid, img)}"
 
     def cmd_check(self, args, opts, want=True):
         """Make a checkbox/radio/switch checked (or unchecked): clicks only if it isn't already, so it's safe to
@@ -488,7 +544,7 @@ class Target(VisionMixin):
     def with_vision(self, cmd, msg, opts):
         if cmd not in ACTIONS or "vision (" in msg or re.search(
                 r"^usage:|no such file|refused|password|payment|isn't connected|unknown (modifier|key|command)"
-                r"|didn't answer|disconnected|no tab \d|no agent tab", msg):
+                r"|didn't answer|disconnected|no tab \d|no agent tab|^no shot#|shot#\d+ isn't a picture", msg):
             return msg
         try:
             pid = self.pid_for(opts)
@@ -503,6 +559,7 @@ class Target(VisionMixin):
         pid = self.pid_for(opts)
         before = self.url_of(pid)
         x, y, desc = self.point(pid, args[0], opts)
+        desc += self.pixel_note(pid, x, y)
         if verb == "hover":
             self.mouse_move(pid, x, y)
             return self.after(pid, before, f"hovering {desc}", opts)
@@ -537,6 +594,7 @@ class Target(VisionMixin):
         main = self.main_key(pid)
         x0, y0, d0, src = self.drag_point(pid, args[0], opts)
         was = self.frame_call(pid, main, "where", src["local"]) if src else None
+        order0 = self.try_call(pid, main, "order", src["local"]) if src else None
         x1, y1, d1, dst = self.drag_point(pid, args[1], opts)
         if src:  # the drop target may have scrolled the source away: re-aim at it
             p = self.frame_call(pid, main, "point", src["local"])
@@ -545,21 +603,33 @@ class Target(VisionMixin):
             p = self.frame_call(pid, main, "point", dst["local"]) if dst else None
             if p:
                 x1, y1 = p["x"], p["y"]
+            # onto an item of the same list: land on its near half, so the source takes that item's place
+            o = self.try_call(pid, main, "order", dst["local"]) if dst and order0 else None
+            if o and o.get("items") == order0.get("items") and o["index"] != order0["index"]:
+                bx, by, bw, bh = o["box"]
+                y1 = by + bh * (0.25 if o["index"] < order0["index"] else 0.75)
         self.drag_impl(pid, (x0, y0), (x1, y1), src, dst)
         what = f"dragged {d0} to {d1}"
         if src:
             now = self.frame_call(pid, main, "where", src["local"])
+            order1 = self.try_call(pid, main, "order", src["local"]) if order0 else None
+            if order1 and order1.get("items") != order0.get("items"):
+                what += " (order now: " + " · ".join(f"{i + 1}. {t}" for i, t in enumerate(order1["items"])) + \
+                    (f" · +{order1['more']} more" if order1.get("more") else "") + ")"
+            elif order0 and now == was:
+                what += " (the list order didn't change)"
             if now is not None and now != was:
                 what += f' (now under "{now}", was "{was}")'
-            elif now == was and was:
+            elif now == was and was and not order0:
                 what += f' (still under "{was}")'
         self.acted = [r for r in ((src or {}).get("local"), (dst or {}).get("local")) if r]
         return self.after(pid, before, what, opts)
 
     def scroll_until(self, pid, text, opts):
-        """Scroll down (pages that load more as you scroll included) until `text` is on the page; stop at the end."""
+        """Scroll down (pages that load more as you scroll, and virtualized lists, included) until `text` is on the page;
+        stop at the end."""
         main = self.main_key(pid)
-        end, n, stuck = time.time() + float(opts.get("timeout") or 40), 0, 0
+        end, n, stuck = time.time() + float(opts.get("timeout") or 60), 0, 0
         last = None
         while time.time() < end:
             if any(r is True for _, _, _, r in self.frames_call(pid, "exists", {"text": text})):
@@ -570,13 +640,13 @@ class Target(VisionMixin):
                 return f'scrolled down {n}x until "{clip(text, 40)}": found'
             y, h = self.frame_call(pid, main, "scroll", {"where": "down"})
             n += 1
-            time.sleep(0.35)
+            time.sleep(0.25)
             self.wait_busy(pid, 4)
             m = self.frame_call(pid, main, "metrics")
             cur = (m["sy"], m["ch"], y, h)
             stuck = stuck + 1 if cur == last else 0
             last = cur
-            if stuck >= 4 or n >= 80:
+            if stuck >= 4 or n >= 400:
                 break
         return f'scrolled down {n}x: "{clip(text, 40)}" isn\'t on the page (reached the end or gave up)'
 
@@ -618,6 +688,16 @@ def refuse_sensitive(desc, sensitive, opts):
                         "to do it. Only if they gave you this exact value for this site and asked you to enter it, "
                         "rerun with --confirmed.")
 
+
+
+PCT_RE = re.compile(r"\d{1,3}(?:\.\d+)?%")
+
+
+def scroll_arg(where, px=0):
+    """page.js scroll() argument: down|up|top|bottom, or N% (jump to that fraction of the page or list)."""
+    if PCT_RE.fullmatch(where):
+        return {"frac": float(where[:-1]) / 100}
+    return {"where": where, "px": px}
 
 
 def join_text_target(cmd, args):

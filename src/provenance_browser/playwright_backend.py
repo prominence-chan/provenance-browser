@@ -3,7 +3,7 @@ human to sign in once), or any Chrome started with --remote-debugging-port (--cd
 import collections, json, os, re, urllib.request
 
 from . import config as cfg
-from .actions import REF_RE, Target, covered_msg, refuse_sensitive
+from .actions import PCT_RE, REF_RE, Target, covered_msg, refuse_sensitive, scroll_arg
 from .util import UserError, check_files, clip, normalize_url, page_js, page_js_version
 from .vision import POINT_RE
 
@@ -215,12 +215,10 @@ class OwnTarget(Target):
         if REF_RE.fullmatch(target):
             info, desc = self.resolve(pid, target)
             return info["fkey"].locator(f'[data-bref="{info["local"]}"]').first, desc
-        if target.startswith("text="):  # same pick as the chrome target: shortest match, interactive first
-            r = self.frame_call(pid, page.main_frame, "tag", {"text": target[5:].strip().strip('"')})
-            if not r or r.get("error"):
-                raise UserError(f"no element with text {target[5:]!r}")
-            return (page.main_frame.locator(f'[data-bref="{r["ref"]}"]').first,
-                    f'{target} ({r["role"]} "{clip(r["name"], 40)}")')
+        if target.startswith("text="):  # same pick as the chrome target: tightest match in any frame
+            info, _ = self.target_ref(pid, target)
+            return (info["fkey"].locator(f'[data-bref="{info["local"]}"]').first,
+                    f'{target} ({info["role"]} "{clip(info["name"], 40)}")')
         loc = page.locator(target)
         if not loc.count():
             raise UserError(f"nothing matches {target!r} (use a ref from `snapshot`, a css selector, or text=...)")
@@ -445,18 +443,14 @@ class OwnTarget(Target):
         if opts.get("until"):
             what = self.scroll_until(pid, str(opts["until"]), opts)
             return "\n".join([what] + self.update(pid))
-        if where in ("down", "up"):
-            dy = px or int(page.evaluate("innerHeight") * 0.85)
-            page.mouse.wheel(0, dy if where == "down" else -dy)
-        elif where == "top":
-            page.evaluate("scrollTo(0, 0)")
-        elif where == "bottom":
-            page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+        if where in ("down", "up", "top", "bottom") or PCT_RE.fullmatch(where):
+            y, h = self.frame_call(pid, page.main_frame, "scroll", scroll_arg(where, px))
         else:
             loc, desc = self.locate(pid, page, where)
             loc.scroll_into_view_if_needed()
+            y, h = page.evaluate("[Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - innerHeight)]")
         page.wait_for_timeout(300)
-        y, h = page.evaluate("[Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - innerHeight)]")
+        self.wait_busy(pid, 3)
         what = f"scrolled {where}: {round(100 * y / h) if h else 100}% down"
         if opts.get("quiet") or opts.get("no-snap"):
             return what + " (snapshot again for new elements)"

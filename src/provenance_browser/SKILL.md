@@ -11,19 +11,19 @@ Persistent daemon; tabs, logins, and element refs survive across calls. Output i
 
 ```sh
 provenance-browser open example.com
-provenance-browser click e3                      # or find=<words>, text=<str>, css, @x,y
+provenance-browser click e3                      # or find=<words>, text=<str>, css, shot#N@x,y
 provenance-browser type 'find=search box' 'query' --submit
 provenance-browser text --grep "price|total"     # matching lines only
 provenance-browser batch "open en.wikipedia.org" "type 'find=search box' 'Ada Lovelace' --submit" "text --grep born"
 ```
 
 Chain known steps with `batch` (stops on error, prints final diff).
-Other commands: `find "<words>"`, `select <t> <opt>`, `check|uncheck <t>` (idempotent), `press <key> [t]`, `hover`, `drag <from> <to>`, `scroll [down|up|top|bottom|t] [--until "text"]`, `wait <ms|text=...>`, `snapshot [--all|--diff]`, `screenshot [--region x0,y0,x1,y1] [--marks]`, `eval "<js>"`, `back`, `reload`, `tabs`, `tab <id>`, `close`, `console --errors`, `network --failed`, `download <ref|url>`, `status`. Full reference: `provenance-browser help all`.
+Other commands: `find "<words>"`, `select <t> <opt>`, `check|uncheck <t>` (idempotent), `press <key> [t]`, `hover`, `drag <from> <to>` (prints the new list order), `scroll [down|up|top|bottom|N%|t] [--until "text"]` (pages or scrollable lists), `wait <ms|text=...>`, `snapshot [--all|--diff]`, `screenshot [--region x0,y0,x1,y1] [--marks]`, `view shot#N`, `eval "<js>"`, `back`, `reload`, `tabs`, `tab <id>`, `close`, `console --errors`, `network --failed`, `download <ref|url>`, `status`. Full reference: `provenance-browser help all`.
 
 ## Targets & Vision
 
 - `--target chrome|own`: `chrome` = user's logged-in Chrome (own tab group; pair once via `setup chrome`); `own` = private Playwright Chromium (`login <url>` for human sign-in). Auto-selects `chrome` when paired.
-- `vision (why): /path/crop.jpg`: emitted on errors, no-op actions, canvas/charts, or unnamed controls (<=640 px crop with refs drawn). Inspect it, then act by ref or `click @x,y` (crop pixels). Prefer `screenshot --region` over full screenshots.
+- `vision (why): /path/crop.jpg`: emitted on errors, no-op actions, canvas/charts, or unnamed controls (<=640 px crop with refs drawn; canvases get a grid labelled in crop pixels). Inspect it, then act by ref or `click shot#N@x,y` (pixels of that picture; bare `@x,y` = the last one; a click on a canvas reports the colour it hit). Prefer `screenshot --region` over full screenshots.
 
 ## Rules
 

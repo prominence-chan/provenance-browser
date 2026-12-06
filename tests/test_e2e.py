@@ -77,6 +77,29 @@ const g = cv.getContext('2d'); g.fillStyle = '#c00'; g.fillRect(10, 10, 200, 100
   d.style.height = '60px'; d.textContent = n === 77 ? 'Needle item' : 'Item ' + n; f.appendChild(d); }
   if (n >= 100) more.textContent = 'The end'; }
 add(); new IntersectionObserver(es => { if (es[0].isIntersecting) setTimeout(add, 150); }).observe(more);</script>""",
+    "cards.html": """<!doctype html><title>Cards</title><style>.c{display:flex;gap:8px;border:1px solid #ccc;margin:4px;
+width:300px;padding:6px}.h{cursor:grab;width:14px;height:14px;background:#999}</style><div id=ls>""" + "".join(
+        f"<div class=c><span class=h></span><span>Card {n}</span></div>" for n in "CABD") + """</div>
+<div><button><svg width=10 height=10><path d="M0 5h10"/></svg></button><span>3</span><button><svg width=10 height=10>
+<path d="M5 0v10M0 5h10"/></svg></button></div>
+<script>let d = null;
+ls.addEventListener('pointerdown', e => { if (e.target.closest('.h')) { e.preventDefault(); d = e.target.closest('.c'); } });
+document.addEventListener('pointermove', e => { if (!d) return; let b = null;
+  for (const c of [...ls.children].filter(c => c !== d)) { const r = c.getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) { b = c; break; } } ls.insertBefore(d, b); });
+document.addEventListener('pointerup', () => { d = null; });</script>""",
+    "virtual.html": """<!doctype html><title>Virtual</title><div id=vp style="height:300px;width:400px;overflow-y:auto">
+<div id=sp style="position:relative;height:68000px"></div></div><script>
+function draw() { const a = Math.floor(vp.scrollTop / 34); sp.innerHTML = '';
+  for (let i = a; i < a + 12 && i < 2000; i++) sp.insertAdjacentHTML('beforeend',
+    `<div style="position:absolute;top:${i * 34}px">Person ${i} <button>Grant</button></div>`); }
+let t; vp.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(draw, 60); }); draw();</script>""",
+    "frames.html": """<!doctype html><title>Frames</title><h1>Host</h1><p>Order <b>ORD-42</b> shipped</p>
+<canvas id=cv width=200 height=100></canvas><script>const x = cv.getContext('2d'); x.fillStyle = '#d62728';
+x.fillRect(0, 0, 100, 100); x.fillStyle = '#1f77b4'; x.fillRect(100, 0, 100, 100);</script>
+<iframe srcdoc="<div id=dd onclick=&quot;ls.hidden=false&quot;>Choose ▾</div><div id=ls hidden>
+<div onclick=&quot;dd.textContent=this.textContent&quot;>Too big</div><div onclick=&quot;dd.textContent=this.textContent&quot;>
+Too small</div></div><button>Go</button>" width=300 height=150></iframe>""",
     "overlay.html": """<!doctype html><title>Overlay</title><button onclick="out.textContent='did it'">Do it</button>
 <div id=out>idle</div><div id=ov style="position:fixed;inset:0;background:#0007;display:flex;align-items:center;
 justify-content:center"><div style="background:#fff;padding:20px"><p>Cookies?</p>
@@ -198,7 +221,7 @@ class BrowserTool(unittest.TestCase):
         self.assertTrue(path.endswith(".jpg") and os.path.getsize(path) > 1000, out)
         with open(path, "rb") as f:
             self.assertEqual(f.read(2), b"\xff\xd8")
-        self.assertRegex(out, r"\(1024x720 jpeg, ~\d+ image tokens\)")  # 1280x900 viewport capped at 1024
+        self.assertRegex(out, r"\(1024x720 jpeg, ~\d+ image tokens\) shot#\d+")  # 1280x900 viewport capped at 1024
         full = os.path.join(self.home, "full.png")
         self.assertTrue(self.b("screenshot", full, "--full").startswith(full + " ("))
         with open(full, "rb") as f:
@@ -419,6 +442,49 @@ class BrowserTool(unittest.TestCase):
         self.b("click", got)
         self.b("click", do)
         self.assertIn("did it", self.b("text", "#out"))
+
+
+    def test_23_drag_handles_and_list_order(self):
+        out = self.b("open", self.base + "/cards.html")
+        self.assertIn("draggable (in: Card C)", out)  # cursor: grab handles get refs, named by their card
+        self.assertIn('button (no name, right of "3")', out)  # icon-only stepper: which side of the value
+        self.assertNotIn("vision (", out)  # paired icons and drag handles read fine as text
+        a, b = re.search(r"(e\d+) draggable \(in: Card A\)", out).group(1), re.search(
+            r"(e\d+) draggable \(in: Card C\)", out).group(1)
+        out = self.b("drag", a, b)  # onto an item above: takes its place
+        self.assertIn("order now: 1. Card A · 2. Card C · 3. Card B · 4. Card D", out)
+        self.assertNotIn("vision (", out)
+
+    def test_24_scroll_inside_a_list(self):
+        self.b("open", self.base + "/virtual.html")
+        out = self.b("scroll", "down")
+        self.assertRegex(out, r"scrolled down: [1-9]\d*% down|scrolled down: 0% down")
+        self.assertIn("Grant (in: Person", out)  # same-named buttons say which row they're in
+        out = self.b("scroll", "50%")
+        self.assertIn("scrolled 50%: 50% down", out)
+        self.b("scroll", "top")
+        out = self.b("scroll", "--until", "Person 1500", "--timeout", "90")
+        self.assertIn('until "Person 1500": found', out)
+
+    def test_25_text_in_frames_canvas_pixel_view(self):
+        out = self.b("open", self.base + "/frames.html")
+        self.assertIn("text: Order ORD-42 shipped", out)  # small page: its texts come along
+        shot = re.search(r"shot#\d+", out)
+        self.b("click", "text=Choose")
+        out = self.b("click", "text=Too small")  # a plain div in a frame, by its text
+        self.assertIn('clicked text=Too small (clickable "Too small")', out)
+        self.assertRegex(out, r'~ f\d+e\d+ clickable "Too small"')
+        out = self.b("click", "@150,50", "--css")
+        self.assertNotRegex(out, r"\) on \w+ #")  # not on the canvas: no pixel note
+        box = json.loads(self.b("eval", "JSON.stringify(cv.getBoundingClientRect())").strip())
+        out = self.b("click", f"@{box['x'] + 50},{box['y'] + 50}", "--css")
+        self.assertIn("on red #d62728", out)
+        out = self.b("screenshot", "--region", "0,0,200,100")
+        h = re.search(r"shot#\d+", out).group(0)
+        out = self.b("view", h)
+        self.assertRegex(out, r"\.jpg \(\d+x\d+ jpeg, ~\d+ image tokens\) " + h + "$")
+        self.assertIn("no shot#999", self.b("view", "shot#999", ok=False))
+        del shot
 
 
 class IdleShutdown(unittest.TestCase):

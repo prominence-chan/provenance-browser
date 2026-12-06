@@ -230,6 +230,26 @@ class ChromeExtension(unittest.TestCase):
         err = self.b("click", self.ref(out, 'button "Do it"'), ok=False)
         self.assertRegex(err, r'covered by div#ov .*its controls: e\d+ button "Got it"')
 
+    def test_10_cross_origin_frame_click_is_trusted(self):
+        port = self.httpd.server_address[1]
+        with open(os.path.join(self.site, "inner.html"), "w") as f:
+            f.write("""<!doctype html><form onsubmit="event.preventDefault(); out.textContent = 'sent:' + q.value">
+<input id=q aria-label=Query><button>Send</button></form><button onclick="out.textContent = 'trusted:' + event.isTrusted"
+>Trusted check</button><p id=out>-</p>""")
+        with open(os.path.join(self.site, "outer.html"), "w") as f:  # localhost vs 127.0.0.1: another origin
+            f.write(f"""<!doctype html><title>Outer</title><div style="height:1500px">tall</div>
+<iframe src="http://localhost:{port}/inner.html" width=400 height=200></iframe>""")
+        self.b("open", self.base + "/outer.html")
+        out = self.b("click", "text=Trusted check")  # below the fold, in a cross-origin frame
+        self.assertRegex(out, r"clicked text=Trusted check \(f\d+e\d+ ")
+        self.assertNotIn("page event", out)
+        self.assertIn("trusted:true", out)  # a real mouse click, translated through the frame
+        self.assertIn("hovering", self.b("hover", "text=Trusted check"))  # hover goes through the frame too
+        snap = self.b("snapshot", "--all")
+        q, send = self.ref(snap, 'textbox "Query"'), self.ref(snap, 'button "Send"')
+        out = self.b("batch", f"type {q} hello", f"click {send}")
+        self.assertIn("sent:hello", out)
+
 
 def ws_frame(obj):
     """A masked client->server websocket text frame."""
