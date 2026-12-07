@@ -4,7 +4,8 @@
   python3 bench/run.py table [--suite S] [--tag T,...]   default: the published set (PUBLISHED below)
 
 Suites: public (5 live public sites), gate (11-category capability gate), hard (multi-step), image (image-heavy),
-cap (8 realistic tasks where success differs; private, cap_tasks.py), miniwob (12 MiniWoB++ tasks; public, bench/).
+cap (8 realistic tasks where success differs; private, cap_tasks.py), miniwob (12 MiniWoB++ tasks; public, bench/),
+webvoyager (6 WebVoyager tasks on live sites; public, bench/).
 The task fixtures (pages, prompts, checkers) are kept private so they can't leak into training data or be tuned
 against; this file is only the harness. It imports them from $PB_BENCH_TASKS (default
 ~/Desktop/Development/provenance-bench-private), which must contain hard_tasks.py and image_tasks.py (hard, image),
@@ -65,6 +66,7 @@ PUBLISHED = {
     "hard": {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"}), **CX},
     "image": {"pb": ("image-0.3.1", {}), "cic": ("image-0.3.1", {}), **CX},
     "miniwob": {},
+    "webvoyager": {},
     "cap": {},
 }
 
@@ -73,9 +75,9 @@ def tasks(suite="hard"):
     """The private fixture module for a suite (hard_tasks with image_tasks registered into it, public_tasks,
     gate_tasks); each has new_run / prompt_for / check / serve / SUITES."""
     import importlib
-    if suite == "miniwob":  # public: lives in bench/, needs only a MiniWoB++ checkout
+    if suite in ("miniwob", "webvoyager"):  # public: live in bench/ (MiniWoB++ needs a checkout)
         sys.path.insert(0, HERE)
-        return importlib.import_module("miniwob_tasks")
+        return importlib.import_module(suite + "_tasks")
     mod = {"public": "public_tasks", "gate": "gate_tasks"}.get(suite, "hard_tasks")
     if not os.path.isfile(os.path.join(TASK_DIR, mod + ".py")):
         sys.exit(f"bench tasks not found in {TASK_DIR}: the task fixtures are private and not part of this repo. "
