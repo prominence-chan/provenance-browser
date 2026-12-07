@@ -119,7 +119,7 @@ class Settings(unittest.TestCase):
         self.assertNotIn("python3", r.stdout)
         full = run_cli("help", "all").stdout
         self.assertIn("cookies export", full)
-        self.assertIn("setup claude|codex|provenance|all", full)
+        self.assertIn("setup claude|codex|provenance|agy|all", full)
         self.assertIn("provenance-browser setup chrome [--new]", full)
         self.assertRegex(run_cli("--version").stdout, r"^provenance-browser \d+\.\d+")
 
@@ -164,12 +164,61 @@ class SetupMcp(unittest.TestCase):
         with open(os.path.join(self.env["CLAUDE_CONFIG_DIR"], ".claude.json")) as f:
             cc = json.load(f)
         self.assertEqual(cc["mcpServers"]["provenance-browser"]["type"], "stdio")
-        for c in ("cc", "codex", "prov"):
+        for c in ("cc", "codex", "prov", ".gemini/config"):
             self.assertTrue(os.path.exists(os.path.join(self.d, c, "skills", "provenance-browser", "SKILL.md")))
+        with open(os.path.join(self.d, ".gemini", "config", "mcp_config.json")) as f:
+            self.assertEqual(json.load(f)["mcpServers"]["provenance-browser"]["args"][-1], "mcp")
         self.assertIn("Codex (wired)", run_cli("setup", env=self.env).stdout)
         if sys.version_info >= (3, 11):
             import tomllib
             tomllib.loads(codex)
+
+    def test_agy_merges_backs_up_and_is_idempotent(self):
+        cfg_dir = os.path.join(self.d, ".gemini", "config")
+        path = os.path.join(cfg_dir, "mcp_config.json")
+        os.makedirs(cfg_dir)
+        other = {"mcpServers": {"fs": {"command": "npx", "args": ["x"], "disabled": True}}, "extra": 1}
+        with open(path, "w") as f:
+            json.dump(other, f)
+        self.assertIn("Antigravity / agy (not wired)", run_cli("setup", env=self.env).stdout)
+        r = run_cli("setup", "agy", "--dry-run", "--skill", env=self.env)
+        self.assertIn("would add mcpServers.provenance-browser", r.stdout)
+        self.assertEqual(json.load(open(path)), other)
+        self.assertFalse(os.path.exists(os.path.join(cfg_dir, "skills")))
+        r = run_cli("setup", "agy", "--skill", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("backup:", r.stdout)
+        d = json.load(open(path))
+        self.assertEqual(d["mcpServers"]["fs"], other["mcpServers"]["fs"])
+        self.assertEqual(d["extra"], 1)
+        entry = d["mcpServers"]["provenance-browser"]
+        self.assertEqual(entry["args"][-1], "mcp")
+        self.assertIn("PROVENANCE_BROWSER_HOME", entry["env"])
+        self.assertEqual(json.load(open(path + ".bak")), other)
+        skill = os.path.join(cfg_dir, "skills", "provenance-browser", "SKILL.md")
+        self.assertTrue(open(skill).read().startswith("---\nname: provenance-browser"))
+        before = open(path).read()
+        r = run_cli("setup", "agy", "--skill", env=self.env)
+        self.assertIn("already wired", r.stdout)
+        self.assertIn("skill already", r.stdout)
+        self.assertEqual(open(path).read(), before)
+        self.assertEqual(json.load(open(path + ".bak")), other)  # no second rewrite, backup untouched
+        self.assertIn("Antigravity / agy (wired)", run_cli("setup", env=self.env).stdout)
+
+    def test_agy_empty_file_and_bad_json(self):
+        cfg_dir = os.path.join(self.d, ".gemini", "config")
+        path = os.path.join(cfg_dir, "mcp_config.json")
+        os.makedirs(cfg_dir)
+        open(path, "w").close()  # agy ships an empty file
+        self.assertEqual(run_cli("setup", "agy", env=self.env).returncode, 0)
+        self.assertIn("provenance-browser", json.load(open(path))["mcpServers"])
+        self.assertFalse(os.path.exists(path + ".bak"))
+        with open(path, "w") as f:
+            f.write("{not json")
+        r = run_cli("setup", "agy", env=self.env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not touching", r.stdout)
+        self.assertEqual(open(path).read(), "{not json")
 
     def test_dry_run_writes_nothing(self):
         r = run_cli("setup", "codex", "--dry-run", env=self.env)

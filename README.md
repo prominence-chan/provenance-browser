@@ -37,7 +37,7 @@ Died 27 November 1852 (aged 36)
 
 ```sh
 pip install "provenance-browser[own]" && playwright install chromium
-provenance-browser setup claude        # or: codex, provenance, all  (wires the MCP server + SKILL.md)
+provenance-browser setup claude        # or: codex, provenance, agy, all  (wires the MCP server + SKILL.md)
 provenance-browser setup chrome        # optional: drive your own Chrome (one Approve click)
 ```
 
