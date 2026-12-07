@@ -122,7 +122,7 @@ start by reading the plugin's browser documentation, then read pages as whole ac
 
 The hard suite chains several awkward things per task, with fresh random answers every run. The task fixtures are
 kept private so they can't be trained or tuned against; the harness and every result are in [bench/](bench/).
-Claude Opus 5.5 Provenance Browser column: 0.3.0 → 0.3.1. Codex columns: GPT-6.2-Sol, this release.
+Claude Opus 5.5 Provenance Browser column: 0.3.0 → 0.3.1. Codex columns: GPT-6.2-Sol on 0.3.2.
 
 | task | category | Provenance Browser | Claude in Chrome | Provenance Browser (Codex) | Codex in Chrome |
 |---|---|---|---|---|---|
