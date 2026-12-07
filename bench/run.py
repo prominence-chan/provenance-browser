@@ -3,7 +3,8 @@
   python3 bench/run.py run [--suite S] [--configs pb,cic] [--reps N] [--tag T] [task ...]
   python3 bench/run.py table [--suite S] [--tag T,...]   default: the published set (PUBLISHED below)
 
-Suites: public (5 live public sites), gate (11-category capability gate), hard (multi-step), image (image-heavy).
+Suites: public (5 live public sites), gate (11-category capability gate), hard (multi-step), image (image-heavy),
+cap (8 realistic tasks where success differs; private, cap_tasks.py), miniwob (12 MiniWoB++ tasks; public, bench/).
 The task fixtures (pages, prompts, checkers) are kept private so they can't leak into training data or be tuned
 against; this file is only the harness. It imports them from $PB_BENCH_TASKS (default
 ~/Desktop/Development/provenance-bench-private), which must contain hard_tasks.py and image_tasks.py (hard, image),
@@ -63,20 +64,27 @@ PUBLISHED = {
     "gate": dict(CX),
     "hard": {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"}), **CX},
     "image": {"pb": ("image-0.3.1", {}), "cic": ("image-0.3.1", {}), **CX},
+    "miniwob": {},
+    "cap": {},
 }
 
 
 def tasks(suite="hard"):
     """The private fixture module for a suite (hard_tasks with image_tasks registered into it, public_tasks,
     gate_tasks); each has new_run / prompt_for / check / serve / SUITES."""
+    import importlib
+    if suite == "miniwob":  # public: lives in bench/, needs only a MiniWoB++ checkout
+        sys.path.insert(0, HERE)
+        return importlib.import_module("miniwob_tasks")
     mod = {"public": "public_tasks", "gate": "gate_tasks"}.get(suite, "hard_tasks")
     if not os.path.isfile(os.path.join(TASK_DIR, mod + ".py")):
         sys.exit(f"bench tasks not found in {TASK_DIR}: the task fixtures are private and not part of this repo. "
                  f"Point PB_BENCH_TASKS at a directory containing {mod}.py.")
     sys.path.insert(0, TASK_DIR)
-    import importlib
     if mod == "hard_tasks":
         importlib.import_module("image_tasks")  # registers the image suite into hard_tasks
+        if os.path.isfile(os.path.join(TASK_DIR, "cap_tasks.py")):
+            importlib.import_module("cap_tasks")  # and the capability suite
     return importlib.import_module(mod)
 
 
@@ -197,6 +205,7 @@ def run_one(ht, suite, config, task, tag):
     prompt = ht.prompt_for(run)
     work = tempfile.mkdtemp(prefix="pbh_")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
+    env["PYTHONPATH"] = os.path.join(ROOT, "src")  # this checkout's engine, not whatever is installed
     home, tabs_before = None, None
     if config in ("pb", "pbx"):
         home = tempfile.mkdtemp(prefix="pbh_home_")
@@ -212,6 +221,7 @@ def run_one(ht, suite, config, task, tag):
             NOFETCH + SUFFIX
         cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--chrome",
                "--permission-mode", "bypassPermissions"]
+        tabs_before = chrome_tabs()
     else:
         cmd = [CODEX, "exec", "--json", "--skip-git-repo-check", "--ephemeral",
                "--dangerously-bypass-approvals-and-sandbox", "-C", work, "-m", CODEX_MODEL,
@@ -254,7 +264,7 @@ def run_one(ht, suite, config, task, tag):
         subprocess.run(["provenance-browser", "stop"], env=env, capture_output=True, timeout=60)
         shutil.rmtree(home, ignore_errors=True)
     closed = 0
-    if config == "cxc":
+    if config in ("cic", "cxc"):
         closed = close_new_tabs(tabs_before, ("127.0.0.1:", "localhost:") + getattr(ht, "DOMAINS", ()))
     for f in glob.glob(os.path.expanduser(f"~/Downloads/*-{rid}*.csv")):  # Chrome's downloads from this run only
         os.remove(f)
