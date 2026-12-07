@@ -127,12 +127,14 @@ def chrome_tabs():
         return None
 
 
-def close_new_tabs(before, hosts):
-    """Close tabs opened during a cxc run (not in `before`) whose URL is on one of the task's hosts."""
+def close_new_tabs(before, hosts, rid=None):
+    """Close tabs opened during a cic/cxc run (not in `before`) whose URL is on one of the task's hosts, and any tab
+    still showing this run's pages."""
     after = chrome_tabs()
-    if before is None or after is None:
+    if after is None:
         return 0
-    ids = [i for i, u in after.items() if i not in before and any(h in (u or "") for h in hosts)]
+    ids = [i for i, u in after.items() if (before is not None and i not in before and any(h in (u or "") for h in hosts))
+           or (rid and f"/r/{rid}/" in (u or ""))]
     for i in ids:
         js = (f'const c = Application("Google Chrome"); c.windows().forEach(w => w.tabs().forEach(t => '
               f'{{ if (t.id() === {i}) t.close(); }}));')
@@ -265,7 +267,7 @@ def run_one(ht, suite, config, task, tag):
         shutil.rmtree(home, ignore_errors=True)
     closed = 0
     if config in ("cic", "cxc"):
-        closed = close_new_tabs(tabs_before, ("127.0.0.1:", "localhost:") + getattr(ht, "DOMAINS", ()))
+        closed = close_new_tabs(tabs_before, ("127.0.0.1:", "localhost:") + getattr(ht, "DOMAINS", ()), rid)
     for f in glob.glob(os.path.expanduser(f"~/Downloads/*-{rid}*.csv")):  # Chrome's downloads from this run only
         os.remove(f)
     shutil.rmtree(work, ignore_errors=True)
@@ -286,6 +288,15 @@ def run_one(ht, suite, config, task, tag):
     return rec
 
 
+def wilson(k, n, z=1.96):
+    """95% Wilson score interval for k passes out of n."""
+    if not n:
+        return 0.0, 0.0
+    p, d = k / n, 1 + z * z / n
+    c, h = (p + z * z / (2 * n)) / d, z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return max(0.0, c - h), min(1.0, c + h)
+
+
 def table(tags, suite):
     recs = load(tags, suite)
     cfgs = [c for c in CFGS if any(r["config"] == c for r in recs)]
@@ -298,8 +309,9 @@ def table(tags, suite):
             if not rs:
                 cells.append("- | - | - | -")
                 continue
-            n = len(rs)
-            cells.append(f"{sum(r['ok'] for r in rs)}/{n} | {sum(r['tokens'] for r in rs) / n:,.0f} | "
+            n, k = len(rs), sum(r["ok"] for r in rs)
+            ci = " ({:.0%}-{:.0%})".format(*wilson(k, n)) if task == "**all**" else ""
+            cells.append(f"{k}/{n}{ci} | {sum(r['tokens'] for r in rs) / n:,.0f} | "
                          f"{sum(r['tool_calls'] for r in rs) / n:.1f} | {sum(r['secs'] for r in rs) / n:.0f}")
         print(f"| {task} | " + " | ".join(cells) + " |")
 
