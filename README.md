@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks.svg" alt="Tokens and tool calls per run: Provenance Browser vs Claude in Chrome (Claude Opus 5.5) and vs Codex in Chrome (GPT-6.2-Sol)" width="100%">
+<img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks.svg" alt="Tokens and tool calls per run, regular gate and hard multi-step: Provenance Browser vs Claude in Chrome (Claude Opus 5.5) and vs Codex in Chrome (GPT-6.2-Sol)" width="100%">
 
 # Provenance Browser
 
@@ -96,6 +96,10 @@ against Claude in Chrome, and Codex CLI with GPT-6.2-Sol at medium reasoning (`c
 test machine) against Codex in Chrome. Within a pair it's the same model, same prompts, fresh state every run.
 Pass/fail is decided by what the page actually recorded (public sites: by a checker on the answer), not by the
 agent's own claim.
+
+The banner up top pools public sites and the capability gate into one "regular gate" row. Every suite on its own:
+
+<p align="center"><img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks-full.svg" alt="Tokens and tool calls per run for every suite: public sites, capability gate, hard multi-step, image-heavy" width="100%"></p>
 
 **Claude Opus 5.5** (Claude Code)
 

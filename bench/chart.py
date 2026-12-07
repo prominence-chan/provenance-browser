@@ -10,7 +10,8 @@ else is read from bench/results/<suite>_runs.jsonl. --tag filters the measured r
 import os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(os.path.dirname(HERE), ".github", "assets", "benchmarks.svg")
+OUT = os.path.join(os.path.dirname(HERE), ".github", "assets", "benchmarks.svg")            # banner
+OUT_FULL = os.path.join(os.path.dirname(HERE), ".github", "assets", "benchmarks-full.svg")  # every suite
 PB, CIC, PBX, CXC = "#f07a1a", "#8a94a6", "#b8500a", "#3f4a5c"
 PAIRS = (("Claude Opus 5.5", "pb", "cic"), ("GPT-6.2-Sol", "pbx", "cxc"))  # (model, Provenance Browser, rival)
 COLORS = {"pb": PB, "cic": CIC, "pbx": PBX, "cxc": CXC}
@@ -120,26 +121,45 @@ def svg(suites):
     return "\n".join(o) + "\n"
 
 
-def main(argv):
-    tags = argv[argv.index("--tag") + 1].split(",") if "--tag" in argv else None
-    suites = []
-    for key, title in SUITES:
-        d = measured(key, tags)
-        ps = [p for p in PAIRS if p[1] in d and p[2] in d]
-        if ps:
-            nruns = max(d[c][1] for p in ps for c in p[1:])  # runs per tool
-            suites.append((title, f"{nruns} tasks", d))
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w") as fh:
+def merge(ds):
+    """Pool suites into one row: run-weighted averages per config (only configs present in every suite)."""
+    out = {}
+    for c in COLORS:
+        parts = [d[c] for d in ds if c in d]
+        if len(parts) != len(ds):
+            continue
+        n = sum(v[1] for v in parts)
+        out[c] = (sum(v[0] for v in parts), n, *(sum(v[i] * v[1] for v in parts) / n for i in (2, 3, 4)))
+    return out
+
+
+def row(title, d):
+    ps = [p for p in PAIRS if p[1] in d and p[2] in d]
+    return (title, f"{max(d[c][1] for p in ps for c in p[1:])} tasks", d) if ps else None
+
+
+def write(path, suites, png=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
         fh.write(svg(suites))
-    print(OUT, [s[0] for s in suites])
-    if "--png" in argv:
-        png = argv[argv.index("--png") + 1]
+    print(path, [s[0] for s in suites])
+    if png:
         d = os.path.dirname(os.path.abspath(png))
-        subprocess.run(["qlmanage", "-t", "-s", "1800", "-o", d, OUT], capture_output=True, timeout=60)
-        os.replace(os.path.join(d, os.path.basename(OUT) + ".png"), png)
+        subprocess.run(["qlmanage", "-t", "-s", "1800", "-o", d, path], capture_output=True, timeout=60)
+        os.replace(os.path.join(d, os.path.basename(path) + ".png"), png)
         print(png)
 
+
+def main(argv):
+    tags = argv[argv.index("--tag") + 1].split(",") if "--tag" in argv else None
+    png = argv[argv.index("--png") + 1] if "--png" in argv else None
+    data = {key: measured(key, tags) for key, _ in SUITES}
+    full = [r for r in (row(title, data[key]) for key, title in SUITES) if r]
+    # banner: public sites + capability gate pooled as "Regular gate", then the hard suite
+    banner = [r for r in (row("Regular gate", merge([data["public"], data["gate"]])),
+                          row("Hard multi-step", data["hard"])) if r]
+    write(OUT, banner, png)
+    write(OUT_FULL, full, png and png.replace(".png", "-full.png"))
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
