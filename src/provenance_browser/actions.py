@@ -21,6 +21,11 @@ CAPTCHA_TITLE = re.compile(r"^(just a moment|attention required|access denied|ar
 CAPTCHA_TEXT = re.compile(r"verify (that )?you are (a )?human|i'?m not a robot|unusual traffic from your computer"
                           r"|press (&|and) hold|checking (if the site connection is secure|your browser)"
                           r"|complete the security check|confirm you are human|are you a robot", re.I)
+# a sign-in wall: an identity provider, a /login-style path, or a "Sign in" title (the password field is checked too)
+SIGNIN_URL = re.compile(r"^https?://(?:accounts\.google\.com|login\.(?:microsoftonline|live)\.com|appleid\.apple\.com"
+                        r"|(?:www\.)?github\.com/(?:login|session)|[^/?#]+/(?:[^?#]*/)?(?:log-?in|sign-?in|sign_in"
+                        r"|signin|sso|session/new|users/sign_in|oauth2?/authorize|auth/login)(?:[/?#.]|$))", re.I)
+SIGNIN_TITLE = re.compile(r"^\s*(?:sign[ -]?in|log[ -]?in|login)\b|\b(?:sign in to|log in to|log into)\b", re.I)
 
 
 KEYDEFS = {"enter": ("Enter", "Enter", 13, "\r"), "return": ("Enter", "Enter", 13, "\r"), "tab": ("Tab", "Tab", 9, ""),
@@ -67,6 +72,24 @@ def key_events(chord, mac=False):
 
 # ---------------------------------------------------------------- shared target logic
 
+
+
+def signin_note(kind, url, info):
+    """What to say about a sign-in wall or password field. In the user's Chrome the human signs in in that tab; in
+    the private browser nobody signs in at all: the task moves to the user's Chrome, where they're logged in."""
+    pw = bool(info.get("password"))
+    wall = pw or bool(SIGNIN_URL.search(url or "") or SIGNIN_TITLE.search((info.get("title") or "").strip()))
+    if not wall:
+        return ""
+    if kind == "chrome":
+        what = "has a password field" if pw else "looks like a sign-in page"
+        return (f"note: this page {what}. Don't type passwords yourself; if it's a sign-in, ask the human to log in "
+                "in that tab of their Chrome.")
+    what = "has a password field (a sign-in?)" if pw else "wants a sign-in"
+    return (f"note: this page {what}, and this is the private browser, which has none of the user's logins. Don't "
+            f"sign in here: retry in the user's own Chrome, where they're already logged in: "
+            f"`{cfg.PROG} --target chrome open {url}` (if the extension isn't connected, ask the human to run "
+            f"`{cfg.setup_cmd()}` once). Never type passwords yourself.")
 
 class Target(VisionMixin):
     """Command logic shared by both targets. Subclasses provide the primitives at the top."""
@@ -203,16 +226,10 @@ class Target(VisionMixin):
         url = self.url_of(pid)
         if what:
             how = ("the human can solve it in that tab of their Chrome" if self.kind == "chrome"
-                   else f"`{cfg.PROG} login {url}` opens a visible window")
+                   else f"in their own Chrome: `{cfg.PROG} --target chrome open {url}`")
             return (f"!! CAPTCHA / bot check on this page ({what}). Don't try to solve or bypass it: ask the human "
                     f"to solve it ({how}), then continue.")
-        if info.get("password"):
-            if self.kind == "chrome":
-                return ("note: this page has a password field. Don't type passwords yourself; if it's a sign-in, ask "
-                        "the human to log in in that tab of their Chrome.")
-            return ("note: this page has a password field. Don't type passwords yourself; if it's a sign-in, ask the "
-                    f"human to log in once with `{cfg.PROG} login {url}` (the profile keeps the session).")
-        return ""
+        return signin_note(self.kind, url, info)
 
     def url_of(self, pid):
         return ""

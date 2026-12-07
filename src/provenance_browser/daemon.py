@@ -67,6 +67,19 @@ class Hub:
             return self.chrome
         return self.own_target(opts)
 
+    def login_target(self, opts):
+        """Signing in happens in the user's real Chrome, never silently in the private profile: `login` goes to the
+        extension, and when it isn't connected that's an error saying how to connect it. Only an explicit
+        `--target own` (or --cdp) signs in elsewhere."""
+        t = (opts.get("target") or "auto").lower()
+        if t == "own" or opts.get("cdp"):
+            return self.own_target(opts)
+        if t not in ("auto", "chrome"):
+            raise UserError("--target is chrome, own or auto")
+        if self.bridge and self.bridge.connected():
+            return self.chrome
+        raise UserError(login_needs_chrome(self.bridge))
+
     def status(self, opts):
         lines = []
         if self.bridge and self.bridge.connected():
@@ -120,7 +133,7 @@ class Hub:
             self.close_own()
             return "closed"
         args = join_text_target(cmd, args)
-        target = self.pick(opts)
+        target = self.login_target(opts) if cmd == "login" else self.pick(opts)
         if cmd == "batch":
             return self.batch(target, args, opts)
         return target.run(cmd, args, opts)
@@ -162,6 +175,15 @@ class Hub:
             except UserError:
                 pass
         return "\n".join(out)
+
+
+def login_needs_chrome(bridge):
+    why = ("the extension bridge is off: " + cfg.ENV_NAME + "_EXT_PORT=0" if not bridge else
+           bridge.stopped_by_user or bridge.error or "")
+    return (f"login needs the user's own Chrome (their real profile and logins), and the Chrome extension isn't "
+            f"connected{f' ({why})' if why else ''}. Ask the human to connect it once with `{cfg.setup_cmd()}` (they "
+            "click Approve in Chrome), or, if it's already set up, to open Chrome / press Resume in the extension "
+            "popup; then run login again. Don't sign in on the private browser instead.")
 
 
 def listen():

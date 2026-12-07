@@ -119,7 +119,9 @@ class Settings(unittest.TestCase):
         self.assertNotIn("python3", r.stdout)
         full = run_cli("help", "all").stdout
         self.assertIn("cookies export", full)
-        self.assertIn("setup claude|codex|provenance|agy|all", full)
+        self.assertIn("setup all|claude|codex|provenance|agy|gemini|cursor", full)
+        self.assertIn("never falls back to own", full)
+        self.assertIn("--target own login", full)
         self.assertIn("provenance-browser setup chrome [--new]", full)
         self.assertRegex(run_cli("--version").stdout, r"^provenance-browser \d+\.\d+")
 
@@ -135,9 +137,24 @@ class Settings(unittest.TestCase):
 class SetupMcp(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="pb_setup_")
+        self.bin, self.apps = os.path.join(self.d, "bin"), os.path.join(self.d, "Applications")
+        os.makedirs(self.bin)
+        os.makedirs(self.apps)
+        # nothing on PATH or in Applications unless a test puts it there: detection sees only this fake machine
         self.env = {"HOME": self.d, "CODEX_HOME": os.path.join(self.d, "codex"),
                     "PROVENANCE_HOME": os.path.join(self.d, "prov"), "CLAUDE_CONFIG_DIR": os.path.join(self.d, "cc"),
-                    "PROVENANCE_BROWSER_HOME": os.path.join(self.d, "state")}
+                    "PROVENANCE_BROWSER_HOME": os.path.join(self.d, "state"), "PATH": self.bin,
+                    "PROVENANCE_BROWSER_APP_DIRS": self.apps}
+
+    def fake_cmd(self, name):
+        path = os.path.join(self.bin, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(path, 0o755)
+
+    def read(self, *parts):
+        with open(os.path.join(self.d, *parts)) as f:
+            return f.read()
 
     def tearDown(self):
         shutil.rmtree(self.d, ignore_errors=True)
@@ -151,8 +168,9 @@ class SetupMcp(unittest.TestCase):
         self.assertIn("Claude Code (not wired)", r.stdout)
         self.assertIn("[mcp_servers.provenance-browser]", r.stdout)
         for _ in range(2):
-            r = run_cli("setup", "all", "--skill", env=self.env)
+            r = run_cli("setup", "claude", "codex", "provenance", "agy", "--skill", env=self.env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("set up: claude, codex, provenance, agy", r.stdout)
         codex = open(os.path.join(self.env["CODEX_HOME"], "config.toml")).read()
         self.assertEqual(codex.count("[mcp_servers.provenance-browser]"), 1)
         self.assertIn('[mcp_servers.other]\ncommand = "o"', codex)
@@ -220,6 +238,127 @@ class SetupMcp(unittest.TestCase):
         self.assertIn("not touching", r.stdout)
         self.assertEqual(open(path).read(), "{not json")
 
+    def test_all_sets_up_what_is_installed_and_skips_the_rest(self):
+        self.fake_cmd("codex")
+        self.fake_cmd("gemini")
+        os.makedirs(os.path.join(self.apps, "Antigravity.app"))
+        os.makedirs(os.path.join(self.d, ".cursor"))  # a leftover folder, no app: not installed
+        r = run_cli("setup", "all", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Codex: found (codex on PATH)", r.stdout)
+        self.assertIn("Antigravity / agy: found (Antigravity.app)", r.stdout)
+        self.assertIn("Cursor: not installed, skipping", r.stdout)
+        self.assertIn("set up: codex, agy, gemini · skipped (not installed): claude, provenance, cursor", r.stdout)
+        self.assertIn("[mcp_servers.provenance-browser]", self.read("codex", "config.toml"))
+        gem = json.loads(self.read(".gemini", "settings.json"))["mcpServers"]["provenance-browser"]
+        self.assertEqual((gem["args"][-1], gem["timeout"]), ("mcp", 180000))
+        self.assertIn("provenance-browser", json.loads(self.read(".gemini", "config", "mcp_config.json"))["mcpServers"])
+        for missing in (("cc", ".claude.json"), ("prov",), (".cursor", "mcp.json")):
+            self.assertFalse(os.path.exists(os.path.join(self.d, *missing)), missing)
+        self.assertIn("Cursor (not wired) [not installed]", run_cli("setup", env=self.env).stdout)
+        # Claude Code found through its folder, Cursor through its app
+        os.makedirs(self.env["CLAUDE_CONFIG_DIR"])
+        os.makedirs(os.path.join(self.apps, "Cursor.app"))
+        r = run_cli("setup", "all", "--dry-run", env=self.env)
+        self.assertIn("would set up: claude, codex, agy, gemini, cursor · skipped (not installed): provenance",
+                      r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.d, ".cursor", "mcp.json")))
+
+    def test_prefer_turns_competitors_off_and_is_idempotent(self):
+        os.makedirs(self.env["CLAUDE_CONFIG_DIR"])
+        with open(os.path.join(self.env["CLAUDE_CONFIG_DIR"], ".claude.json"), "w") as f:
+            json.dump({"claudeInChromeDefaultEnabled": True, "chromeExtension": {"pairedDeviceId": "x"}, "n": 1}, f)
+        os.makedirs(self.env["CODEX_HOME"])
+        codex_toml = ('model = "m"\n\n[plugins."browser@openai-bundled"]\nenabled = true\n\n'
+                      '[plugins."github@openai-curated"]\nenabled = true\n\n[plugins."chrome@openai-bundled"]\n'
+                      'enabled = true  # keep me\n\n[features]\njs_repl = false\n\n[agents]\nmax = 3\n')
+        with open(os.path.join(self.env["CODEX_HOME"], "config.toml"), "w") as f:
+            f.write(codex_toml)
+        with open(os.path.join(self.env["CODEX_HOME"], "AGENTS.md"), "w") as f:
+            f.write("Be terse.\n")
+        os.makedirs(os.path.join(self.d, ".gemini"))
+        with open(os.path.join(self.d, ".gemini", "settings.json"), "w") as f:
+            json.dump({"ui": {"theme": "x"}, "agents": {"overrides": {"browser_agent": {"enabled": True}}}}, f)
+        os.makedirs(os.path.join(self.apps, "Cursor.app"))
+        argv = ("setup", "claude", "codex", "agy", "gemini", "cursor", "--prefer")
+        r = run_cli(*argv, "--dry-run", env=self.env)
+        self.assertIn("would set claudeInChromeDefaultEnabled = false", r.stdout)
+        self.assertIn("features.browser_use = false", r.stdout)
+        self.assertEqual(self.read("codex", "config.toml"), codex_toml)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "cc", "CLAUDE.md")))
+        r = run_cli(*argv, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cc = json.loads(self.read("cc", ".claude.json"))
+        self.assertIs(cc["claudeInChromeDefaultEnabled"], False)
+        self.assertEqual((cc["chromeExtension"], cc["n"]), ({"pairedDeviceId": "x"}, 1))  # nothing uninstalled
+        self.assertIn("provenance-browser", cc["mcpServers"])
+        self.assertTrue(json.loads(self.read("cc", ".claude.json.bak"))["claudeInChromeDefaultEnabled"])
+        codex = self.read("codex", "config.toml")
+        for line in ('[plugins."browser@openai-bundled"]\nenabled = false', '[plugins."github@openai-curated"]\nenabled = true',
+                     '[plugins."chrome@openai-bundled"]\nenabled = false # keep me',
+                     "[features]\njs_repl = false\nbrowser_use = false\nbrowser_use_external = false\n\n[agents]",
+                     'model = "m"', "[mcp_servers.provenance-browser]"):
+            self.assertIn(line, codex)
+        bak = self.read("codex", "config.toml.bak")  # as it was before --prefer changed any setting
+        self.assertIn(codex_toml.rstrip("\n"), bak)
+        self.assertNotIn("browser_use", bak)
+        if sys.version_info >= (3, 11):
+            import tomllib
+            parsed = tomllib.loads(codex)
+            self.assertEqual(parsed["features"], {"js_repl": False, "browser_use": False, "browser_use_external": False})
+        gem = json.loads(self.read(".gemini", "settings.json"))
+        self.assertIs(gem["agents"]["overrides"]["browser_agent"]["enabled"], False)
+        self.assertEqual(gem["ui"], {"theme": "x"})
+        agents_md = self.read("codex", "AGENTS.md")
+        self.assertTrue(agents_md.startswith("Be terse.\n\n<!-- provenance-browser:prefer -->"))
+        self.assertIn("Claude in Chrome", self.read("cc", "CLAUDE.md"))
+        self.assertEqual(self.read(".gemini", "GEMINI.md").count("<!-- provenance-browser:prefer -->"), 1)  # agy + gemini
+        for skill in (("cc",), ("codex",), (".gemini", "config"), (".gemini",), (".cursor",)):
+            self.assertTrue(os.path.exists(os.path.join(self.d, *skill, "skills", "provenance-browser", "SKILL.md")))
+        self.assertIn("cursor: its built-in browser is toggled in the app", r.stdout)
+        self.assertIn("agy: Antigravity's own browser tools have no settings switch", r.stdout)
+        before = {p: self.read(*p) for p in (("cc", ".claude.json"), ("codex", "config.toml"), ("codex", "AGENTS.md"),
+                                             (".gemini", "settings.json"), (".gemini", "GEMINI.md"))}
+        r = run_cli(*argv, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Claude in Chrome is already off by default", r.stdout)
+        self.assertIn("built-in browser already off", r.stdout)
+        self.assertIn("already says to use provenance-browser", r.stdout)
+        for p, text in before.items():
+            if p != ("cc", ".claude.json"):  # rewritten with the same mcpServers entry; same content
+                self.assertEqual(self.read(*p), text, p)
+        self.assertEqual(json.loads(self.read("cc", ".claude.json")), json.loads(before[("cc", ".claude.json")]))
+
+    def test_provenance_desktop_home_is_wired_too(self):
+        env = {k: v for k, v in self.env.items() if k != "PROVENANCE_HOME"}
+        app = os.path.join(self.d, "Library", "Application Support", "Provenance", "codex-home")
+        os.makedirs(app)
+        with open(os.path.join(app, "config.toml"), "w") as f:
+            f.write('[projects."/x"]\ntrust_level = "trusted"\n')
+        r = run_cli("setup", "provenance", "--prefer", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for home in (os.path.join(self.d, ".provenance"), app):
+            with open(os.path.join(home, "config.toml")) as f:
+                text = f.read()
+            self.assertIn("[mcp_servers.provenance-browser]", text)
+            self.assertIn("browser_use = false", text)
+            self.assertTrue(os.path.exists(os.path.join(home, "skills", "provenance-browser", "SKILL.md")))
+            self.assertTrue(os.path.exists(os.path.join(home, "AGENTS.md")))
+        self.assertIn('trust_level = "trusted"', open(os.path.join(app, "config.toml")).read())
+
+    def test_toml_set_edits_in_place(self):
+        text = '[a]\nx = true # why\n\n[b]\ny = 1\n'
+        self.assertEqual(integrations.toml_set(text, "a", "x", True), (text, False))
+        self.assertEqual(integrations.toml_set(text, "a", "x", False)[0], '[a]\nx = false # why\n\n[b]\ny = 1\n')
+        self.assertEqual(integrations.toml_set(text, "a", "z", False)[0], '[a]\nx = true # why\nz = false\n\n[b]\ny = 1\n')
+        self.assertEqual(integrations.toml_set(text, "c", "k", False)[0], text + '\n[c]\nk = false\n')
+        self.assertEqual(integrations.toml_set("", "c", "k", True)[0], '[c]\nk = true\n')
+        self.assertEqual(integrations.toml_set('[p."q@r"]\nenabled = true', 'p."q@r"', "enabled", False)[0],
+                         '[p."q@r"]\nenabled = false\n')
+        block = integrations.with_prefer_block("a\n")
+        self.assertEqual(integrations.with_prefer_block(block), block)
+        self.assertEqual(integrations.with_prefer_block(block.replace("Browser:", "Old text:")), block)
+
     def test_dry_run_writes_nothing(self):
         r = run_cli("setup", "codex", "--dry-run", env=self.env)
         self.assertIn("would write", r.stdout)
@@ -231,6 +370,68 @@ class SetupMcp(unittest.TestCase):
                'K = "v"\n[mcp_servers.z]\ncommand = "z"\n'
         out = integrations.without_block(text, "provenance-browser")
         self.assertEqual(out, '[a]\nx = 1\n[mcp_servers.z]\ncommand = "z"')
+
+
+class Logins(unittest.TestCase):
+    def test_signin_note_sends_the_own_browser_to_chrome(self):
+        own = actions.signin_note("own", "https://example.com/account", {"password": True, "title": "Acme"})
+        self.assertIn("provenance-browser --target chrome open https://example.com/account", own)
+        self.assertIn("Don't sign in here", own)
+        self.assertNotIn("login https", own)
+        for url, title in (("https://accounts.google.com/v3/signin/identifier", "Sign in - Google Accounts"),
+                           ("https://github.com/login", "GitHub"), ("https://x.io/users/sign_in?next=/", ""),
+                           ("https://x.io/home", "Sign in to Acme")):
+            self.assertIn("--target chrome", actions.signin_note("own", url, {"title": title}), url)
+        for url, title in (("https://example.com/blog/login-tips", "Ten tips"), ("https://news.ycombinator.com/", "HN")):
+            self.assertEqual(actions.signin_note("own", url, {"title": title}), "", url)
+        chrome = actions.signin_note("chrome", "https://x.io/login", {"password": True, "title": "Log in"})
+        self.assertIn("password field", chrome)
+        self.assertIn("in that tab of their Chrome", chrome)
+        self.assertNotIn("--target chrome", chrome)
+
+    def test_login_target_is_chrome_unless_own_is_explicit(self):
+        from provenance_browser.daemon import Hub
+        h = Hub("headless", None, 0)  # no bridge
+        h.own_target = lambda opts: "own"
+        self.assertEqual(h.login_target({"target": "own"}), "own")
+        self.assertEqual(h.login_target({"cdp": "http://127.0.0.1:9222"}), "own")
+        for opts in ({}, {"target": "chrome"}, {"target": "auto"}, {"headed": True}):
+            with self.assertRaises(UserError) as cm:
+                h.login_target(opts)
+            self.assertIn("EXT_PORT=0", str(cm.exception))
+
+        class Bridge:
+            stopped_by_user, error, up = "", "", False
+
+            def connected(self):
+                return self.up
+        h.bridge, h.chrome = Bridge(), "chrome"
+        with self.assertRaises(UserError) as cm:
+            h.login_target({})
+        self.assertIn("setup chrome", str(cm.exception))
+        h.bridge.up = True
+        self.assertEqual(h.login_target({}), "chrome")
+        self.assertEqual(h.login_target({"headed": True}), "chrome")
+
+    def test_mcp_login_ignores_the_env_default_target(self):
+        seen = []
+        s = mcp_server.Session()
+        s.request = lambda g, cmd, a, opts, timeout: seen.append((cmd, dict(opts))) or {"ok": True, "out": ""}
+        old, mcp_server.cfg.TARGET = mcp_server.cfg.TARGET, "own"
+        try:
+            s.run(["login", "https://example.com"])
+            s.run(["open", "https://example.com"])
+            s.run(["--target", "own", "login", "https://example.com"])
+        finally:
+            mcp_server.cfg.TARGET = old
+        self.assertEqual([o.get("target") for _, o in seen], [None, "own", "own"])
+
+    def test_agent_facing_text_routes_accounts_to_chrome(self):
+        skill = open(os.path.join(ROOT, "src", "provenance_browser", "SKILL.md")).read()
+        self.assertIn("Anything that needs an account or login goes through the user's Chrome", skill)
+        self.assertIn("instead of Claude in Chrome", skill)
+        self.assertIn("--target chrome", mcp_server.CMD_DESC)
+        self.assertIn("not other browser tools", mcp_server.CMD_DESC)
 
 
 class McpHandler(unittest.TestCase):

@@ -33,13 +33,36 @@ London, England
 Died 27 November 1852 (aged 36)
 ```
 
+## How it works
+
+It's mostly text extraction. Every page becomes a compact text snapshot of its interactive elements, built from the
+accessibility tree and the DOM: one line per button, link, field or control, with its role, name and current value,
+plus the headings that give it context. Each element gets a short ref like `e12`, and actions take refs
+(`click e12`, `type e5 "hi"`), so the agent never writes selectors or guesses coordinates. After an action it prints
+only what changed (`+` added, `~` changed, `-` gone) instead of the whole page again. That's where most of the token
+savings come from.
+
+Screenshots are the fallback. When text isn't enough (a canvas, unlabeled icons, an action that did nothing), it
+sends a small cropped image of just that region with the refs drawn on it, so the agent can still answer with a ref
+or a point on that picture. It never sends a full-page screenshot unless asked to.
+
 ## Install
 
 ```sh
 pip install "provenance-browser[own]" && playwright install chromium
-provenance-browser setup claude        # or: codex, provenance, agy, all  (wires the MCP server + SKILL.md)
+provenance-browser setup all --prefer  # every agent app you have: Claude Code, Codex, Provenance, agy, Gemini CLI, Cursor
 provenance-browser setup chrome        # optional: drive your own Chrome (one Approve click)
 ```
+
+`setup all` finds which of those clients are installed, wires the MCP server into each and lists what it skipped
+(or name them: `setup claude codex`). `--skill` also installs [SKILL.md](src/provenance_browser/SKILL.md).
+`--prefer` makes provenance-browser the default browser: it installs the skill, adds a short note to the client's
+global instructions (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`), and turns the competing browser off where the client has
+an official setting for it: Claude in Chrome's "Enabled by default" in Claude Code, the built-in browser and Chrome
+control (`features.browser_use`, `features.browser_use_external` and the bundled plugins' `enabled`) in Codex and
+Provenance, and Gemini CLI's `browser_agent`. Antigravity and Cursor have no settings-file switch for their own
+browsers, so those stay on and the note and skill do the steering. Nothing is uninstalled, files whose settings it
+changes are backed up to `.bak` first, and `--dry-run` shows everything before it's written.
 
 ## Use
 
@@ -55,8 +78,8 @@ point on a picture the tool gave you.
 `provenance-browser help all` lists every command.
 
 The MCP server (`provenance-browser mcp`) exposes two tools with the same syntax, `browser` and `browser_batch`;
-its whole surface is about 510 tokens. Agents with a shell can skip MCP and use the CLI with [SKILL.md](src/provenance_browser/SKILL.md)
-(about 640 tokens). Every screenshot and crop gets a handle (`shot#3`) and the daemon keeps the last 50, so over MCP
+its whole surface is about 550 tokens. Agents with a shell can skip MCP and use the CLI with [SKILL.md](src/provenance_browser/SKILL.md)
+(about 770 tokens). Every screenshot and crop gets a handle (`shot#3`) and the daemon keeps the last 50, so over MCP
 only the crops that matter are attached; the rest cost one line until `view shot#3`. A host that trims history can
 replace old image blocks with `[image shot#3: view shot#3]` without losing them. From Python:
 
@@ -151,6 +174,14 @@ measured on the pre-release build of the same engine. With the private fixtures 
 | Labelled grid over canvases, clicks addressed to a named picture | Axis-Grid scaffold [2509.11548](https://arxiv.org/abs/2509.11548) |
 | Pictures kept as handles, fetched again only when asked | Observation masking [2508.21433](https://arxiv.org/abs/2508.21433), SimpAgent [2507.03730](https://arxiv.org/abs/2507.03730) |
 
+## Logins
+
+Anything that needs an account goes through your real Chrome, never the private profile. `login <url>` opens the
+page in front in your Chrome for you to sign in; if the extension isn't connected it stops and says how to connect
+it (`provenance-browser setup chrome`) instead of falling back. When a page on the private browser hits a sign-in
+wall or a password field, the output tells the agent to retry with `--target chrome`. The old behaviour (a visible
+private-profile window to sign in once) is still there, but only with an explicit `--target own login <url>`.
+
 ## Safety
 
 Captchas are flagged, never solved. Password and payment fields are refused without explicit confirmation. Page
@@ -164,7 +195,7 @@ Environment variables, all prefixed `PROVENANCE_BROWSER_`:
 
 | name | default | |
 |---|---|---|
-| `TARGET` | auto | `chrome`, `own`, or auto (Chrome when the extension is connected) |
+| `TARGET` | auto | `chrome`, `own`, or auto (Chrome when the extension is connected); `login` ignores it |
 | `HOME` | `~/.provenance-browser` | profile, downloads, screenshots, pairing token, socket |
 | `EXT_PORT` | `18765` | extension websocket port; `0` turns the bridge off |
 | `GROUP` | `Provenance` | the agent's tab group in Chrome |

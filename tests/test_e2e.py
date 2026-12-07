@@ -230,7 +230,9 @@ class BrowserTool(unittest.TestCase):
         self.b("click", "#f button")
 
     def test_03_password_refused_without_confirmation(self):
-        self.b("open", self.base + "/index.html")
+        out = self.b("open", self.base + "/index.html")
+        self.assertIn("--target chrome open", out)  # own browser + password field: go to the user's Chrome
+        self.assertNotIn("login http", out)
         snap = self.b("snapshot")
         out = self.b("type", self.ref(snap, r'textbox:password "Password"'), "hunter2", ok=False)
         self.assertIn("password field", out)

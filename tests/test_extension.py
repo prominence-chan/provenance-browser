@@ -135,7 +135,10 @@ class ChromeExtension(unittest.TestCase):
         self.assertEqual(self.b("eval", "[c1.checked, c2.checked]").strip(), "[true, true]")
 
     def test_03_guards(self):
-        self.b("open", self.base + "/index.html")
+        out = self.b("open", self.base + "/index.html")
+        self.assertIn("in that tab of their Chrome", out)  # the user's Chrome: they sign in right there
+        self.assertNotIn("--target chrome", out)
+        self.assertIn("opened in the user's own Chrome", self.b("login", self.base + "/index.html"))
         snap = self.b("snapshot")
         out = self.b("type", self.ref(snap, r'textbox:password "Password"'), "hunter2", ok=False)
         self.assertIn("password field", out)

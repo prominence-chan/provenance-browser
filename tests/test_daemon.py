@@ -125,6 +125,21 @@ class Daemon(unittest.TestCase):
             self.assertIn("bridge is off", str(cm.exception))
             self.assertEqual(b("ping"), "pong")  # same connection still good
 
+    def test_05c_login_goes_to_the_users_chrome_only(self):
+        # the bridge is off here: login refuses (with how to connect Chrome) instead of opening the own profile,
+        # even when the env default target is own; no own tab gets opened
+        before = self.client.call(self.st, "status")["out"]
+        for extra in ({}, {"PROVENANCE_BROWSER_TARGET": "own"}):
+            r = cli(self.home, "login", "https://example.com/login", **extra)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("login needs the user's own Chrome", r.stdout)
+            self.assertIn("setup chrome", r.stdout)
+            self.assertNotIn("visible browser window", r.stdout)
+        r = self.client.call(self.st, "login", ["https://example.com"], {})
+        self.assertFalse(r["ok"])
+        self.assertIn("Don't sign in on the private browser", r["out"])
+        self.assertEqual(self.client.call(self.st, "status")["out"], before)
+
     def test_06_restart_on_code_change_and_old_protocol(self):
         pid = state(self.home)["pid"]
         st = state(self.home)
