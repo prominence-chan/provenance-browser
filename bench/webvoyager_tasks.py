@@ -1,6 +1,7 @@
 """WebVoyager subset (public, live sites): six WebVoyager tasks (He et al. 2024, github.com/MinorJerry/WebVoyager,
 data/WebVoyager_data.jsonl) whose reference answers were still true when checked on 2026-12-06, judged by a
-deterministic checker on the agent's answer instead of WebVoyager's GPT-4V screenshot judge.
+deterministic checker on the agent's answer instead of WebVoyager's GPT-4V screenshot judge. An answer that says
+the site wasn't actually used (a bot check blocked it, "from memory") fails even when it happens to be right.
 
 Picked for interaction, not lookup: a date-scoped scoreboard (ESPN), a repo's latest commit (GitHub), a pricing
 comparison (GitHub), a bilingual dictionary entry (Cambridge), a paper's figure/table count (arXiv), and a
@@ -52,10 +53,18 @@ def prompt_for(run):
     return f"{q} Start at {url} ."
 
 
+# an answer that says the site wasn't actually used (blocked, a bot check, from memory) fails even if it's right
+OFFSITE = re.compile(r"not (?:been )?(?:confirmed|verified) (?:on|from|against) the (?:site|page)|bot check|captcha"
+                     r"|cloudflare|(?:from|based on) (?:my )?(?:own )?(?:memory|knowledge)|couldn'?t (?:access|reach|load)"
+                     r"|could not (?:access|reach|load)|was blocked|blocked by", re.I)
+
+
 def check(rid, answer):
     answer = answer or ""
     m = re.search(r"ANSWER:.*", answer, re.S)
     a = m.group(0) if m else answer
+    if OFFSITE.search(answer):
+        return False, "answered without the site (blocked / from memory)"
     try:
         ok = TASKS[RUNS[rid]["task"]][3](a)
     except Exception as e:  # noqa: BLE001
