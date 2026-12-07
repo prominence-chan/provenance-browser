@@ -17,10 +17,14 @@ def has_all(*pats):
     return lambda a: all(re.search(p, a, re.I | re.S) for p in pats)
 
 
+def score(a, b):
+    """Two scores of one game, either order, a team name between them ("Heat 119, 76ers 113")."""
+    return rf"(?<!\d){a}(?!\d).{{1,16}}?(?<!\d){b}(?!\d)|(?<!\d){b}(?!\d).{{1,16}}?(?<!\d){a}(?!\d)"
+
+
 TASKS = {  # name: (WebVoyager id, question, start url, checker)
     "espn": ("ESPN--15", "Check the scores of the NBA games played on December 25, 2023.", "https://www.espn.com/",
-             has_all(r"129\D{1,12}122|122\D{1,12}129", r"120\D{1,12}114|114\D{1,12}120", r"126\D{1,12}115|115\D{1,12}126",
-                     r"119\D{1,12}113|113\D{1,12}119", r"128\D{1,12}114|114\D{1,12}128")),
+             has_all(*[score(a, b) for a, b in ((129, 122), (120, 114), (126, 115), (119, 113), (128, 114))])),
     "albert": ("GitHub--7", "Find the official GitHub repository for ALBERT and show me what files the repo changed "
                "in the most recent commit.", "https://github.com/", has_all(r"classifier_utils\.py", r"squad_utils\.py")),
     "storage": ("GitHub--3", "Find out how much more package storage the Enterprise version has over Team in GitHub "
