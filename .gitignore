@@ -8,5 +8,8 @@ dist/
 
 # benchmark task fixtures are private (see bench/run.py); never commit them
 bench/*_tasks.py
+# ...except the public suites (MiniWoB++ and WebVoyager tasks are public already)
+!bench/miniwob_tasks.py
+!bench/webvoyager_tasks.py
 bench/selftest.py
 bench/private/
