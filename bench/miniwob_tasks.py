@@ -12,7 +12,13 @@ injected after core.js that seeds Math.random (seed = rep index per config, so e
 problems per task), starts the episode on load (no START cover), lifts the 10 s episode limit to 20 min, and on the
 task's own core.endEpisode(reward) posts the raw reward to this server once. The episode doesn't restart after
 that. The agent gets the URL and reads the instruction from the page itself (the yellow box at the top), as an agent
-given only the page would. Success = raw reward > 0 on the first (only) submission; the agent's answer is ignored.
+given only the page would. The agent's answer is ignored.
+
+Pass rule: the run passes when the page's own verdict on its first (only) submission is a success, i.e. the raw
+reward the task hands core.endEpisode is positive (MiniWoB++'s own success test; BrowserGym's too). The score the page
+shows afterwards ("reward 0.98") is that reward with MiniWoB's time decay applied, so it is below 1.0 even for a
+perfect run and is never compared against 1.0. Partial-credit tasks pass on any positive reward; a wrong submission
+gets a negative one (-1.0) and fails.
 
   python3 bench/miniwob_tasks.py serve     serve and print a sample URL per task (manual testing)"""
 import http.server, json, os, random, re, string, sys, threading, urllib.parse
@@ -85,12 +91,17 @@ def prompt_for(run):
             "submission and then shows 'Episode finished.'. When you're done, say what you did.")
 
 
+def passed(reward):
+    """The page's own success test: a positive raw reward (see the pass rule above)."""
+    return reward is not None and reward > 0
+
+
 def check(rid, answer):
     run = RUNS[rid]
     r = run["reward"]
     if r is None:
         return False, "no submission recorded"
-    return r > 0, f"reward {r} ({run['reason']})" if run["reason"] else f"reward {r}"
+    return passed(r), f"reward {r} ({run['reason']})" if run["reason"] else f"reward {r}"
 
 
 class H(http.server.BaseHTTPRequestHandler):

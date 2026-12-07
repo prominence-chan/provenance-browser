@@ -1,11 +1,13 @@
-"""Re-check finished runs of an answer-judged suite (public, webvoyager) with its current checker, from the saved
-transcripts, and fix `ok` in bench/results/<suite>_runs.jsonl where the verdict changed. Prints every change.
+"""Re-check finished runs with the suite's current rule and fix `ok` in bench/results/<suite>_runs.jsonl where the
+verdict changed. Prints every change.
 
   python3 bench/rescore.py webvoyager [results_dir ...]
+  python3 bench/rescore.py miniwob [results_dir ...]
 
-Needs the private run log ($PB_BENCH_TASKS/runs_detail.jsonl, which maps each record to its transcript) and the
-transcripts under $TMPDIR/pb_hard_tx."""
-import json, os, sys
+Answer-judged suites (public, webvoyager): the current checker on the answer in the saved transcript (under
+$TMPDIR/pb_hard_tx). MiniWoB++: the reward the page itself recorded (miniwob_tasks.passed on the raw reward kept in
+the run log), no transcript needed. Both need the private run log ($PB_BENCH_TASKS/runs_detail.jsonl)."""
+import json, os, re, sys
 
 import run as R
 
@@ -25,6 +27,16 @@ def main(argv):
         recs, changed = [json.loads(line) for line in open(f)], 0
         for r in recs:
             d = detail.get((r["time"], r["tag"], r["config"], r["task"]))
+            if suite == "miniwob":
+                m = d and re.match(r"reward (-?[0-9.]+)", d.get("why", ""))
+                if not m:
+                    continue
+                ok, why = ht.passed(float(m.group(1))), d["why"]
+                if ok != r["ok"]:
+                    print(f"{rd}: {r['tag']} {r['config']} {r['task']} {r['time']}: {r['ok']} -> {ok} ({why})")
+                    r["ok"] = ok
+                    changed += 1
+                continue
             tx = d and os.path.join(R.TX, f"{r['tag']}-{r['config']}-{r['task']}-{d['rid']}.jsonl")
             if not tx or not os.path.exists(tx):
                 continue

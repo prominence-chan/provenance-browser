@@ -180,8 +180,43 @@ Every image task passed 3/3 for all four; average cost per task with Claude Opus
 `gauge` is the weakest for Provenance Browser: its first-look crop is downscaled, so agents zoom into each dial (or download it and measure the needle) before
 answering. Every run is in [bench/results/image_runs.jsonl](bench/results/image_runs.jsonl).
 
-Provenance Browser ran headless on its own Chromium with [SKILL.md](src/provenance_browser/SKILL.md) in the prompt,
-under both agents (Codex with web search and its browser plugins turned off). Claude in Chrome and Codex in Chrome drove
+### Capability
+
+Three suites where the question is whether the task gets done at all, not just what it costs: 12 widget-heavy
+[MiniWoB++](https://github.com/Farama-Foundation/miniwob-plusplus) tasks (date pickers, autocomplete, drag sorting,
+sliders, a rich-text editor, a terminal; scored by the page's own reward), 6
+[WebVoyager](https://github.com/MinorJerry/WebVoyager) tasks on the live sites (ESPN, GitHub, Cambridge Dictionary,
+arXiv, Wolfram|Alpha; deterministic checker on the answer, and an answer that admits it didn't use the site fails),
+and 10 private realistic tasks (inbox replies, checkout, signup, connecting an app in a popup, a ledger, slot booking). 3 runs
+per task, Provenance Browser 0.3.2.
+
+| suite | Provenance Browser | Claude in Chrome | fewer tokens | Provenance Browser (Codex) | Codex in Chrome | fewer tokens |
+|---|---|---|---|---|---|---|
+| MiniWoB++ (12 tasks) | 35/36 · 166k · 5.6 calls · 26 s | 35/36 · 385k · 13.9 calls · 52 s | **2.3×** | 35/36 · 124k · 6.0 · 22 s | 36/36 · 281k · 7.1 · 28 s | **2.3×** |
+| WebVoyager (6 tasks, live) | 18/18 · 156k · 4.9 calls · 26 s | 18/18 · 391k · 13.0 calls · 62 s | **2.5×** | 17/18 · 94k · 4.7 · 21 s | 18/18 · 327k · 7.4 · 30 s | **3.5×** |
+| Realistic tasks (10, private) | 30/30 · 278k · 9.0 calls · 48 s | 30/30 · 716k · 29.5 calls · 99 s | **2.6×** | 28/30 · 151k · 8.0 · 25 s | 29/30 · 401k · 10.5 · 37 s | **2.7×** |
+
+The misses: on MiniWoB++ `text-editor` ("give the text Neque, the style bold"), Provenance Browser and Claude in
+Chrome each bolded "Neque" without its comma once and the page scored it -1. Provenance Browser (Codex) clicked the
+wrong `search-engine` result once. On the realistic tasks Provenance Browser (Codex) declined to place the checkout
+order once and gave up on the signup once after trying `--target chrome`, which the bench turns off for that suite;
+Codex in Chrome refused the popup task's payment reconciliation once.
+
+A MiniWoB++ run passes when the page's own verdict on its one submission is a success: the raw reward the task
+passes to `core.endEpisode` is positive (MiniWoB++'s and BrowserGym's success test). The score the page shows
+afterwards ("0.98") is that reward with MiniWoB's time decay applied, so it is never compared against 1.0.
+
+**Headless vs. a real Chrome.** dictionary.cambridge.org sits behind a Cloudflare bot check that stops a headless
+Chromium but not the user's own Chrome. Run headless, Provenance Browser went 15/18 on WebVoyager with all three
+misses that check, while Claude in Chrome, driving the real Chrome, went 18/18: that measured the browser, not the
+tool. So on live sites the bench now runs Provenance Browser in the same browser as the Chrome tools, the user's
+Chrome through its extension (`--target chrome`); that is the 18/18 above. The Codex column's WebVoyager runs predate
+that change and are still headless; its one miss is the same Cloudflare check. The headless runs stay in
+[bench/results/webvoyager_runs.jsonl](bench/results/webvoyager_runs.jsonl). Average cost per WebVoyager task with
+Claude Opus 5.5: $0.20 vs $0.46.
+
+Provenance Browser ran headless on its own Chromium (WebVoyager: the user's Chrome, see above) with
+[SKILL.md](src/provenance_browser/SKILL.md) in the prompt, under both agents (Codex with web search and its browser plugins turned off). Claude in Chrome and Codex in Chrome drove
 a real Chrome: Codex in Chrome is Codex's bundled Chrome plugin (the ChatGPT for Chrome extension, scripted from its
 Node REPL tool); `codex exec` doesn't list bundled plugin skills, so its control-chrome skill went in the prompt the
 same way, and the computer-use plugins were off so it couldn't fall back to driving Chrome with the keyboard. Tokens
@@ -189,8 +224,8 @@ include cached input across the whole session: for Claude, input + cache writes 
 model; for Codex, the usage it reports at the end of the turn, `input_tokens` (which already counts cached input) +
 `output_tokens` (which already counts reasoning). The Claude pair's first two suites were measured on the
 pre-release build of the same engine. With the private fixtures in `$PB_BENCH_TASKS`:
-`python3 bench/run.py run --suite hard --reps 3 --configs pb,cic` (suites `public`, `gate`, `hard`, `image`; configs
-`pb`, `cic`, `pbx`, `cxc`).
+`python3 bench/run.py run --suite hard --reps 3 --configs pb,cic` (suites `public`, `gate`, `hard`, `image`, `cap`,
+plus the public `miniwob` and `webvoyager` that live in bench/; configs `pb`, `cic`, `pbx`, `cxc`).
 
 ## Why it's built this way
 

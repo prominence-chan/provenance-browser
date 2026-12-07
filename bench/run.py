@@ -13,13 +13,19 @@ public_tasks.py and gate_tasks.py (public, gate). `table` and bench/chart.py onl
 
 Claude Code (model $BENCH_MODEL, default Claude Opus 5.5):
 pb   claude -p --no-chrome, WebFetch/WebSearch/Agent off, told to browse only with the `provenance-browser` CLI via
-     Bash (SKILL.md appended to the prompt, as if the skill were installed). Own headless target, fresh state dir.
+     Bash (SKILL.md appended to the prompt, as if the skill were installed). Own headless target, fresh state dir,
+     except on live-site suites (CHROME_SUITES, i.e. webvoyager), where it drives the user's real Chrome through the
+     extension (--target chrome), the same browser cic and cxc use. That's the fair setup there: live sites put bot
+     checks (Cloudflare on dictionary.cambridge.org) in front of a headless Chromium but not of a real Chrome, so a
+     headless-vs-real-Chrome comparison measures the environment, not the tool. Needs the extension connected to the
+     daemon of $PB_CHROME_HOME (default ~/.provenance-browser); the bench leaves that daemon running and closes the
+     tabs the run opened on the task's sites.
 cic  claude -p --chrome: default tools plus the Claude in Chrome extension driving the real Chrome.
 
 Codex CLI (`codex exec`, the CLI bundled in ChatGPT.app; model $CODEX_MODEL at $CODEX_EFFORT reasoning, default
 GPT-6.2-Sol at medium, the Codex default on this machine), --ephemeral, approvals and sandbox bypassed:
 pbx  Codex with web search, node_repl and the Chrome/browser/computer-use plugins off, told to browse only with the
-     `provenance-browser` CLI through its shell; SKILL.md appended as for pb. Own headless target, fresh state dir.
+     `provenance-browser` CLI through its shell; SKILL.md appended as for pb. Same targets as pb.
 cxc  Codex in Chrome: the bundled Chrome plugin (ChatGPT for Chrome extension, driven from the node_repl tool through
      the plugin's scripts/browser-client.mjs) in the real Chrome. `codex exec` doesn't list bundled plugin skills, so
      the plugin's control-chrome SKILL.md is appended the same way. Computer-use plugins are off so it can't fall
@@ -45,6 +51,8 @@ CODEX_MODEL = os.environ.get("CODEX_MODEL", "gpt-6.2-sol")
 CODEX_EFFORT = os.environ.get("CODEX_EFFORT", "medium")
 CODEX_CFGS = ("pbx", "cxc")
 CFGS = ("pb", "cic", "pbx", "cxc")
+CHROME_SUITES = ("webvoyager",)  # pb/pbx drive the user's Chrome through the extension here (see the docstring)
+CHROME_HOME = os.path.expanduser(os.environ.get("PB_CHROME_HOME") or "~/.provenance-browser")
 SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
 NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
 LOG_LOCK = threading.Lock()
@@ -59,15 +67,20 @@ KEEP = ("time", "tag", "config", "task", "model", "ok", "tokens", "tok_in", "tok
 # "hard-iframe2" after a fixture fix. Every row stays in the log.
 # Codex pair (pbx, cxc): every suite from "codex-0.3.2" (3 runs per task each). The Claude pair's public and gate
 # numbers are fixed in bench/chart.py (measured earlier with the fable-bot harness these suites were copied from).
+# Capability (cap, miniwob, webvoyager): 3 runs per task each, Provenance Browser on 0.3.2. WebVoyager pb from
+# "chrome-wv", driving the user's Chrome (CHROME_SUITES); its headless "base-wv" runs (15/18, all three misses a
+# Cloudflare check on dictionary.cambridge.org) stay in the log. pbx's WebVoyager runs predate CHROME_SUITES and are
+# headless (17/18, the one miss the same Cloudflare check).
 CX = {"pbx": ("codex-0.3.2", {}), "cxc": ("codex-0.3.2", {})}
 PUBLISHED = {
     "public": dict(CX),
     "gate": dict(CX),
     "hard": {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"}), **CX},
     "image": {"pb": ("image-0.3.1", {}), "cic": ("image-0.3.1", {}), **CX},
-    "miniwob": {},
-    "webvoyager": {},
-    "cap": {},
+    "miniwob": {"pb": ("base-mw", {}), "cic": ("base-mw", {}), "pbx": ("base-miniwob", {}), "cxc": ("base-miniwob", {})},
+    "webvoyager": {"pb": ("chrome-wv", {}), "cic": ("base-wv", {}), "pbx": ("base-webvoyager", {}),
+                   "cxc": ("base-webvoyager", {})},
+    "cap": {c: ("base-cap", {}) for c in CFGS},
 }
 
 
@@ -144,6 +157,20 @@ def close_new_tabs(before, hosts, rid=None):
     return len(ids)
 
 
+def close_agent_tabs(env, hosts):
+    """Close the tabs left in Provenance Browser's agent group in the user's Chrome (pb/pbx on CHROME_SUITES) that
+    are on the task's sites. The daemon keeps its agent tab between runs, so a tab one run opened can be reused by
+    the next and never look new to close_new_tabs."""
+    pb = [sys.executable, "-m", "provenance_browser"]
+    out = subprocess.run(pb + ["tabs", "--target", "chrome"], env=env, capture_output=True, text=True,
+                         timeout=60).stdout
+    ids = [m.group(1) for m in re.finditer(r"^[* ] tab (\S+) · .* · (\S+)$", out, re.M)
+           if any(h in m.group(2) for h in hosts)]
+    for i in ids:
+        subprocess.run(pb + ["close", i, "--target", "chrome"], env=env, capture_output=True, timeout=60)
+    return len(ids)
+
+
 FETCH_RE = r"\b(curl|wget|urllib|requests|httpx|http\.client)\b"
 
 
@@ -211,7 +238,10 @@ def run_one(ht, suite, config, task, tag):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
     env["PYTHONPATH"] = os.path.join(ROOT, "src")  # this checkout's engine, not whatever is installed
     home, tabs_before = None, None
-    if config in ("pb", "pbx"):
+    if config in ("pb", "pbx") and suite in CHROME_SUITES:
+        env.update(PROVENANCE_BROWSER_HOME=CHROME_HOME, PROVENANCE_BROWSER_TARGET="chrome")
+        tabs_before = chrome_tabs()
+    elif config in ("pb", "pbx"):
         home = tempfile.mkdtemp(prefix="pbh_home_")
         env.update(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_EXT_PORT="0", PROVENANCE_BROWSER_TARGET="own",
                    PROVENANCE_BROWSER_IDLE="900")
@@ -268,8 +298,10 @@ def run_one(ht, suite, config, task, tag):
         subprocess.run(["provenance-browser", "stop"], env=env, capture_output=True, timeout=60)
         shutil.rmtree(home, ignore_errors=True)
     closed = 0
-    if config in ("cic", "cxc"):
+    if config in ("cic", "cxc") or (config in ("pb", "pbx") and suite in CHROME_SUITES):
         closed = close_new_tabs(tabs_before, ("127.0.0.1:", "localhost:") + getattr(ht, "DOMAINS", ()), rid)
+        if config in ("pb", "pbx"):
+            closed += close_agent_tabs(env, getattr(ht, "DOMAINS", ()))
     for f in glob.glob(os.path.expanduser(f"~/Downloads/*-{rid}*.csv")):  # Chrome's downloads from this run only
         os.remove(f)
     shutil.rmtree(work, ignore_errors=True)
@@ -338,6 +370,14 @@ def main(argv):
         return 0
     ht = tasks(suite)
     ht.serve()
+    if suite in CHROME_SUITES and set(opts.get("configs", "pb,cic").split(",")) & {"pb", "pbx"}:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
+        env.update(PYTHONPATH=os.path.join(ROOT, "src"), PROVENANCE_BROWSER_HOME=CHROME_HOME)
+        st = subprocess.run([sys.executable, "-m", "provenance_browser", "status"], env=env, capture_output=True,
+                            text=True, timeout=60).stdout
+        if "via extension" not in st:
+            sys.exit(f"{suite}: pb/pbx drive the user's Chrome here, but the extension isn't connected to the daemon "
+                     f"of {CHROME_HOME} (PB_CHROME_HOME): {st.strip()}")
     todo, reps, tag = pos or list(ht.SUITES[suite]), int(opts.get("reps", 1)), opts.get("tag", "dev")
 
     def worker(cfg):
