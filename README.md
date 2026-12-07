@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks.svg" alt="Tokens and tool calls per run, Provenance Browser vs Claude in Chrome" width="100%">
+<img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks.svg" alt="Tokens and tool calls per run: Provenance Browser vs Claude in Chrome (Claude Opus 5.5) and vs Codex in Chrome (GPT-6.2-Sol)" width="100%">
 
 # Provenance Browser
 
@@ -91,8 +91,13 @@ with Browser(target="own") as b:
 
 ## Benchmarks
 
-Head-to-head against Claude in Chrome: same model (Claude Opus 5.5 via `claude -p`), same prompts, fresh state
-every run. Pass/fail is decided by what the page actually recorded, not by the agent's answer.
+Head-to-head against each agent's own Chrome tool, in two pairs: Claude Code with Claude Opus 5.5 (`claude -p`)
+against Claude in Chrome, and Codex CLI with GPT-6.2-Sol at medium reasoning (`codex exec`, the Codex default on the
+test machine) against Codex in Chrome. Within a pair it's the same model, same prompts, fresh state every run.
+Pass/fail is decided by what the page actually recorded (public sites: by a checker on the answer), not by the
+agent's own claim.
+
+**Claude Opus 5.5** (Claude Code)
 
 | suite | runs per tool | Provenance Browser | Claude in Chrome | fewer tokens |
 |---|---|---|---|---|
@@ -101,21 +106,35 @@ every run. Pass/fail is decided by what the page actually recorded, not by the a
 | Hard multi-step (7 tasks) | 21 | 21/21 · 220k tok · 7.9 calls · 30 s | 21/21 · 574k tok · 20.4 calls · 69 s | **2.6×** |
 | Image-heavy (7 tasks) | 21 | 21/21 · 218k tok · 8.0 calls · 30 s | 21/21 · 393k tok · 14.2 calls · 50 s | **1.8×** |
 
+**GPT-6.2-Sol, medium reasoning** (Codex CLI)
+
+| suite | runs per tool | Provenance Browser | Codex in Chrome | fewer tokens |
+|---|---|---|---|---|
+| Public sites (5 tasks) | 15 | 15/15 · 75k tok · 3.9 calls · 16 s | 15/15 · 260k tok · 6.0 calls · 27 s | **3.5×** |
+| Capability gate (11 tasks) | 33 | 33/33 · 77k tok · 3.8 calls · 17 s | 32/33 · 259k tok · 6.9 calls · 28 s | **3.4×** |
+| Hard multi-step (7 tasks) | 21 | 21/21 · 107k tok · 5.8 calls · 22 s | 21/21 · 375k tok · 10.0 calls · 34 s | **3.5×** |
+| Image-heavy (7 tasks) | 21 | 21/21 · 81k tok · 3.2 calls · 22 s | 21/21 · 219k tok · 5.5 calls · 30 s | **2.7×** |
+
+Codex in Chrome's one miss was the infinite-scroll gate task: it found the post and reported its code but never
+pressed Like. Codex makes fewer, bigger calls than Claude Code with either tool (Codex in Chrome runs several browser
+steps per JavaScript call), so the call gap is smaller there, but the token gap is wider: all 90 Codex in Chrome runs
+start by reading the plugin's browser documentation, then read pages as whole accessibility trees.
+
 The hard suite chains several awkward things per task, with fresh random answers every run. The task fixtures are
 kept private so they can't be trained or tuned against; the harness and every result are in [bench/](bench/).
-Provenance Browser columns: 0.3.0 → 0.3.1.
+Claude Opus 5.5 Provenance Browser column: 0.3.0 → 0.3.1. Codex columns: GPT-6.2-Sol, this release.
 
-| task | category | Provenance Browser | Claude in Chrome |
-|---|---|---|---|
-| shadow | nested shadow DOM widgets | 358k · 13.3 → 307k · 11.0 calls | 875k · 22.7 calls |
-| iframe | nested cross-origin iframes | 443k · 15.7 → 215k · 8.0 | 713k · 28.7 |
-| canvas | canvas plus icon-only tools | 419k · 14.7 → 287k · 10.7 | 419k · 15.7 |
-| reorder | drag and drop plus a confirmation dialog | 418k · 14.0 → 185k · 6.7 | 625k · 23.7 |
-| virtual | long virtualized list | 348k · 12.0 → 167k · 5.7 | 550k · 15.3 |
-| debounce | async autocomplete | 187k · 6.7 → 217k · 7.7 | 467k · 23.0 |
-| export | menus plus a file download | 158k · 5.7 → 159k · 5.7 | 373k · 14.0 |
+| task | category | Provenance Browser | Claude in Chrome | Provenance Browser (Codex) | Codex in Chrome |
+|---|---|---|---|---|---|
+| shadow | nested shadow DOM widgets | 358k · 13.3 → 307k · 11.0 calls | 875k · 22.7 calls | 126k · 7.3 | 418k · 11.7 |
+| iframe | nested cross-origin iframes | 443k · 15.7 → 215k · 8.0 | 713k · 28.7 | 88k · 5.0 | 307k · 8.3 |
+| canvas | canvas plus icon-only tools | 419k · 14.7 → 287k · 10.7 | 419k · 15.7 | 104k · 5.0 | 294k · 7.7 |
+| reorder | drag and drop plus a confirmation dialog | 418k · 14.0 → 185k · 6.7 | 625k · 23.7 | 88k · 5.0 | 355k · 9.3 |
+| virtual | long virtualized list | 348k · 12.0 → 167k · 5.7 | 550k · 15.3 | 136k · 6.0 | 631k · 15.3 |
+| debounce | async autocomplete | 187k · 6.7 → 217k · 7.7 | 467k · 23.0 | 123k · 7.3 | 395k · 11.0 |
+| export | menus plus a file download | 158k · 5.7 → 159k · 5.7 | 373k · 14.0 | 87k · 5.0 | 225k · 6.3 |
 
-Every hard task passed 3/3 for both tools. Average cost per task: $0.19 (0.3.0: $0.25) vs $0.52. A same-day rerun of
+Every hard task passed 3/3 for all four. Average cost per task with Claude Opus 5.5: $0.19 (0.3.0: $0.25) vs $0.52. A same-day rerun of
 0.3.0 came in at 20/21, 356k tokens and 12.6 calls, so the drop isn't run-to-run drift.
 
 What changed: drag handles (`cursor: grab`) get refs and `drag` prints the new list order; `scroll` and
@@ -143,24 +162,31 @@ cross-origin frame. That round also had a fixture bug, so `iframe` was rerun for
 The image-heavy suite puts what matters in pixels only: images are rendered per run, served under random names with
 empty alt text, and nothing about their content is in the DOM. It shares `canvas` with the hard suite.
 
-| task | category | Provenance Browser | Claude in Chrome |
-|---|---|---|---|
-| icons | icon-only buttons | 171k · 6.0 calls | 302k · 13.3 calls |
-| chart | read values off a chart image | 218k · 8.0 | 438k · 15.0 |
-| shop | pick products by their photos | 202k · 7.3 | 285k · 11.0 |
-| match | visual matching | 178k · 6.0 | 438k · 12.3 |
-| receipt | read a photographed document | 163k · 5.7 | 322k · 13.0 |
-| gauge | read analog gauges | 297k · 12.0 | 513k · 19.0 |
-| canvas | canvas plus icon-only tools | 297k · 10.7 | 454k · 16.0 |
+| task | category | Provenance Browser | Claude in Chrome | Provenance Browser (Codex) | Codex in Chrome |
+|---|---|---|---|---|---|
+| icons | icon-only buttons | 171k · 6.0 calls | 302k · 13.3 calls | 74k · 2.7 | 201k · 5.0 |
+| chart | read values off a chart image | 218k · 8.0 | 438k · 15.0 | 59k · 2.0 | 192k · 4.7 |
+| shop | pick products by their photos | 202k · 7.3 | 285k · 11.0 | 102k · 4.0 | 228k · 5.7 |
+| match | visual matching | 178k · 6.0 | 438k · 12.3 | 108k · 4.7 | 228k · 5.7 |
+| receipt | read a photographed document | 163k · 5.7 | 322k · 13.0 | 59k · 2.0 | 212k · 5.3 |
+| gauge | read analog gauges | 297k · 12.0 | 513k · 19.0 | 69k · 2.3 | 179k · 4.3 |
+| canvas | canvas plus icon-only tools | 297k · 10.7 | 454k · 16.0 | 99k · 4.7 | 294k · 7.7 |
 
-Every image task passed 3/3 for both tools; average cost per task $0.21 vs $0.43.
+Every image task passed 3/3 for all four; average cost per task with Claude Opus 5.5 $0.21 vs $0.43.
 `gauge` is the weakest for Provenance Browser: its first-look crop is downscaled, so agents zoom into each dial (or download it and measure the needle) before
 answering. Every run is in [bench/results/image_runs.jsonl](bench/results/image_runs.jsonl).
 
-Provenance Browser ran headless on its own Chromium with [SKILL.md](src/provenance_browser/SKILL.md) in the prompt; Claude in Chrome
-drove a real Chrome. Tokens include cache reads and writes across the whole session. The first two suites were
-measured on the pre-release build of the same engine. With the private fixtures in `$PB_BENCH_TASKS`:
-`python3 bench/run.py run --suite hard --reps 3` (or `--suite image`).
+Provenance Browser ran headless on its own Chromium with [SKILL.md](src/provenance_browser/SKILL.md) in the prompt,
+under both agents (Codex with web search and its browser plugins turned off). Claude in Chrome and Codex in Chrome drove
+a real Chrome: Codex in Chrome is Codex's bundled Chrome plugin (the ChatGPT for Chrome extension, scripted from its
+Node REPL tool); `codex exec` doesn't list bundled plugin skills, so its control-chrome skill went in the prompt the
+same way, and the computer-use plugins were off so it couldn't fall back to driving Chrome with the keyboard. Tokens
+include cached input across the whole session: for Claude, input + cache writes + cache reads + output over every
+model; for Codex, the usage it reports at the end of the turn, `input_tokens` (which already counts cached input) +
+`output_tokens` (which already counts reasoning). The Claude pair's first two suites were measured on the
+pre-release build of the same engine. With the private fixtures in `$PB_BENCH_TASKS`:
+`python3 bench/run.py run --suite hard --reps 3 --configs pb,cic` (suites `public`, `gate`, `hard`, `image`; configs
+`pb`, `cic`, `pbx`, `cxc`).
 
 ## Why it's built this way
 

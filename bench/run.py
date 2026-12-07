@@ -1,21 +1,35 @@
-"""Head-to-head benchmark: Provenance Browser vs Claude in Chrome, same model, same tasks.
+"""Head-to-head benchmark: Provenance Browser vs the agent's own Chrome tool, same model, same tasks.
 
-  python3 bench/run.py run [--suite hard|image] [--configs pb,cic] [--reps N] [--tag T] [task ...]
-  python3 bench/run.py table [--suite hard|image] [--tag T,...]   default: the published set (PUBLISHED below)
+  python3 bench/run.py run [--suite S] [--configs pb,cic] [--reps N] [--tag T] [task ...]
+  python3 bench/run.py table [--suite S] [--tag T,...]   default: the published set (PUBLISHED below)
 
+Suites: public (5 live public sites), gate (11-category capability gate), hard (multi-step), image (image-heavy).
 The task fixtures (pages, prompts, checkers) are kept private so they can't leak into training data or be tuned
 against; this file is only the harness. It imports them from $PB_BENCH_TASKS (default
-~/Desktop/Development/provenance-bench-private), which must contain hard_tasks.py and image_tasks.py. `table` and
-bench/chart.py only need the published results in bench/results/.
+~/Desktop/Development/provenance-bench-private), which must contain hard_tasks.py and image_tasks.py (hard, image),
+public_tasks.py and gate_tasks.py (public, gate). `table` and bench/chart.py only need bench/results/.
 
+Claude Code (model $BENCH_MODEL, default Claude Opus 5.5):
 pb   claude -p --no-chrome, WebFetch/WebSearch/Agent off, told to browse only with the `provenance-browser` CLI via
      Bash (SKILL.md appended to the prompt, as if the skill were installed). Own headless target, fresh state dir.
 cic  claude -p --chrome: default tools plus the Claude in Chrome extension driving the real Chrome.
 
-Configs run in parallel (one claude process each); tasks within a config run one at a time. Tokens = input + cache
-creation + cache read + output over every model in the session. Success is judged by the fixture server, never by
-the agent's own claim. Published records keep only task name, config, tag, pass/fail and cost figures; the agent's
-answer and the checker's verdict go to a log inside the private task dir."""
+Codex CLI (`codex exec`, the CLI bundled in ChatGPT.app; model $CODEX_MODEL at $CODEX_EFFORT reasoning, default
+GPT-6.2-Sol at medium, the Codex default on this machine), --ephemeral, approvals and sandbox bypassed:
+pbx  Codex with web search, node_repl and the Chrome/browser/computer-use plugins off, told to browse only with the
+     `provenance-browser` CLI through its shell; SKILL.md appended as for pb. Own headless target, fresh state dir.
+cxc  Codex in Chrome: the bundled Chrome plugin (ChatGPT for Chrome extension, driven from the node_repl tool through
+     the plugin's scripts/browser-client.mjs) in the real Chrome. `codex exec` doesn't list bundled plugin skills, so
+     the plugin's control-chrome SKILL.md is appended the same way. Computer-use plugins are off so it can't fall
+     back to driving Chrome with the keyboard; tabs it leaves open are closed after the run.
+
+Configs run in parallel (one agent process each); tasks within a config run one at a time. Tokens: Claude = input +
+cache creation + cache read + output over every model in the session; Codex = input_tokens (which already includes
+cached_input_tokens and cache writes) + output_tokens (which includes reasoning tokens) from turn.completed. Tool
+calls: Claude tool_use blocks; Codex completed command/MCP/web-search items. Success is judged by the fixture server
+(public: by a checker on the answer), never by the agent's own claim. Published records keep only task name, config,
+tag, pass/fail and cost figures; the agent's answer and the checker's verdict go to a log inside the private task
+dir."""
 import glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,6 +38,11 @@ TASK_DIR = os.path.expanduser(os.environ.get("PB_BENCH_TASKS") or "~/Desktop/Dev
 RESULTS = os.path.join(HERE, "results")
 TX = os.path.join(tempfile.gettempdir(), "pb_hard_tx")
 MODEL = os.environ.get("BENCH_MODEL", "claude-opus-5-5")
+CODEX = os.environ.get("CODEX_BIN") or "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+CODEX_MODEL = os.environ.get("CODEX_MODEL", "gpt-6.2-sol")
+CODEX_EFFORT = os.environ.get("CODEX_EFFORT", "medium")
+CODEX_CFGS = ("pbx", "cxc")
+CFGS = ("pb", "cic", "pbx", "cxc")
 SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
 NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
 LOG_LOCK = threading.Lock()
@@ -36,21 +55,29 @@ KEEP = ("time", "tag", "config", "task", "model", "ok", "tokens", "tok_in", "tok
 # call was a regression: it wasn't, 197k tokens and 7.0 calls, level with 0.3.0's rerun, so it stays out of the
 # 3-runs-per-task published set). Claude in Chrome from "hard", except the iframe task, rerun for both tools as
 # "hard-iframe2" after a fixture fix. Every row stays in the log.
+# Codex pair (pbx, cxc): every suite from "codex-0.3.2" (3 runs per task each). The Claude pair's public and gate
+# numbers are fixed in bench/chart.py (measured earlier with the fable-bot harness these suites were copied from).
+CX = {"pbx": ("codex-0.3.2", {}), "cxc": ("codex-0.3.2", {})}
 PUBLISHED = {
-    "hard": {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"})},
-    "image": {"pb": ("image-0.3.1", {}), "cic": ("image-0.3.1", {})},
+    "public": dict(CX),
+    "gate": dict(CX),
+    "hard": {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"}), **CX},
+    "image": {"pb": ("image-0.3.1", {}), "cic": ("image-0.3.1", {}), **CX},
 }
 
 
-def tasks():
-    """The private fixture module (hard_tasks, with image_tasks registered into it)."""
-    if not os.path.isfile(os.path.join(TASK_DIR, "hard_tasks.py")):
+def tasks(suite="hard"):
+    """The private fixture module for a suite (hard_tasks with image_tasks registered into it, public_tasks,
+    gate_tasks); each has new_run / prompt_for / check / serve / SUITES."""
+    mod = {"public": "public_tasks", "gate": "gate_tasks"}.get(suite, "hard_tasks")
+    if not os.path.isfile(os.path.join(TASK_DIR, mod + ".py")):
         sys.exit(f"bench tasks not found in {TASK_DIR}: the task fixtures are private and not part of this repo. "
-                 "Point PB_BENCH_TASKS at a directory containing hard_tasks.py and image_tasks.py.")
+                 f"Point PB_BENCH_TASKS at a directory containing {mod}.py.")
     sys.path.insert(0, TASK_DIR)
     import importlib
-    importlib.import_module("image_tasks")  # registers the image suite into hard_tasks
-    return importlib.import_module("hard_tasks")
+    if mod == "hard_tasks":
+        importlib.import_module("image_tasks")  # registers the image suite into hard_tasks
+    return importlib.import_module(mod)
 
 
 def runs_file(suite):
@@ -71,36 +98,44 @@ def skill():
     return t.split("---", 2)[2].strip()
 
 
-def run_one(ht, suite, config, task, tag):
-    rid, run = ht.new_run(task)
-    prompt = ht.prompt_for(run)
-    work = tempfile.mkdtemp(prefix="pbh_")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
-    home = None
-    if config == "pb":
-        home = tempfile.mkdtemp(prefix="pbh_home_")
-        env.update(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_EXT_PORT="0", PROVENANCE_BROWSER_TARGET="own",
-                   PROVENANCE_BROWSER_IDLE="900")
-        full = (prompt + " Browse only with the `provenance-browser` CLI through Bash; you may Read the image and "
-                "downloaded files it prints. " + NOFETCH + SUFFIX + "\n\n<skill>\n" + skill() + "\n</skill>")
-        cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--no-chrome",
-               "--disallowedTools", "WebFetch,WebSearch,Agent,Task", "--permission-mode", "bypassPermissions"]
-    else:
-        full = prompt + " Use the Claude in Chrome browser tools; you may read downloaded files from disk. " + \
-            NOFETCH + SUFFIX
-        cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--chrome",
-               "--permission-mode", "bypassPermissions"]
-    t0 = time.time()
+def chrome_skill():
+    """The Codex Chrome plugin's control-chrome SKILL.md (body), with its plugin root filled in. The plugin cache
+    ships the scripts but an empty skills/ dir, so read the bundled marketplace copy (same version)."""
+    root = os.path.expanduser("~/.codex/.tmp/bundled-marketplaces/openai-bundled/plugins/chrome")
+    if not os.path.isfile(os.path.join(root, "skills", "control-chrome", "SKILL.md")):
+        sys.exit(f"Codex Chrome plugin skill not found under {root}")
+    t = open(os.path.join(root, "skills", "control-chrome", "SKILL.md")).read()
+    return root, t.split("---", 2)[2].strip().replace("<plugin root>", root)
+
+
+def chrome_tabs():
+    """{tab id: url} for every tab in the user's Chrome (read-only, through Chrome's scripting interface)."""
+    js = ('const c = Application("Google Chrome"); const o = {}; '
+          'c.windows().forEach(w => w.tabs().forEach(t => { o[t.id()] = t.url(); })); JSON.stringify(o)')
     try:
-        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=900,
-                           stdin=subprocess.DEVNULL)
-        out, timed_out = p.stdout, False
-    except subprocess.TimeoutExpired as e:
-        out, timed_out = (e.stdout.decode() if isinstance(e.stdout, bytes) else e.stdout or ""), True
-    dur = time.time() - t0
-    os.makedirs(TX, exist_ok=True)
-    with open(os.path.join(TX, f"{tag}-{config}-{task}-{rid}.jsonl"), "w") as f:
-        f.write(out)
+        p = subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, text=True, timeout=20)
+        return {int(k): v for k, v in json.loads(p.stdout or "{}").items()}
+    except (ValueError, subprocess.SubprocessError):
+        return None
+
+
+def close_new_tabs(before, hosts):
+    """Close tabs opened during a cxc run (not in `before`) whose URL is on one of the task's hosts."""
+    after = chrome_tabs()
+    if before is None or after is None:
+        return 0
+    ids = [i for i, u in after.items() if i not in before and any(h in (u or "") for h in hosts)]
+    for i in ids:
+        js = (f'const c = Application("Google Chrome"); c.windows().forEach(w => w.tabs().forEach(t => '
+              f'{{ if (t.id() === {i}) t.close(); }}));')
+        subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, timeout=20)
+    return len(ids)
+
+
+FETCH_RE = r"\b(curl|wget|urllib|requests|httpx|http\.client)\b"
+
+
+def parse_claude(out, config):
     calls, names, viol, result, models = 0, {}, 0, "", {}
     for line in out.splitlines():
         try:
@@ -114,7 +149,7 @@ def run_one(ht, suite, config, task, tag):
                     n = b.get("name", "")
                     names[n] = names.get(n, 0) + 1
                     c = json.dumps(b.get("input", {}))
-                    if n == "Bash" and re.search(r"\b(curl|wget|urllib|requests|httpx|http\.client)\b", c):
+                    if n == "Bash" and re.search(FETCH_RE, c):
                         viol += 1
                     elif config == "pb" and n not in ("Bash", "Read", "ToolSearch", "Skill"):
                         viol += 1
@@ -123,6 +158,94 @@ def run_one(ht, suite, config, task, tag):
     tok_in = sum(m.get("inputTokens", 0) + m.get("cacheReadInputTokens", 0) + m.get("cacheCreationInputTokens", 0)
                  for m in models.values())
     tok_out = sum(m.get("outputTokens", 0) for m in models.values())
+    return calls, names, viol, result, tok_in, tok_out, round(sum(m.get("costUSD", 0) for m in models.values()), 4)
+
+
+def parse_codex(out, config):
+    """codex exec --json: count completed tool items, take the last agent message as the result, sum turn usage."""
+    calls, names, viol, msgs, tok_in, tok_out = 0, {}, 0, [], 0, 0
+    for line in out.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "item.completed":
+            it = ev.get("item") or {}
+            kind = it.get("type", "")
+            if kind == "agent_message":
+                msgs.append(it.get("text") or "")
+            elif kind in ("command_execution", "mcp_tool_call", "web_search", "file_change", "custom_tool_call",
+                          "function_call", "collab_tool_call", "image_view"):
+                calls += 1
+                n = kind if kind != "mcp_tool_call" else f"mcp:{it.get('server')}.{it.get('tool')}"
+                names[n] = names.get(n, 0) + 1
+                c = json.dumps(it.get("command") or it.get("arguments") or "")
+                if kind == "command_execution" and re.search(FETCH_RE, c) and "provenance-browser" not in c:
+                    viol += 1
+                elif config == "pbx" and kind not in ("command_execution", "image_view"):
+                    viol += 1
+        elif ev.get("type") == "turn.completed":
+            u = ev.get("usage") or {}
+            tok_in += u.get("input_tokens", 0)
+            tok_out += u.get("output_tokens", 0)
+    result = "\n".join(m for m in msgs if not m.startswith("::"))
+    return calls, names, viol, result, tok_in, tok_out, 0
+
+
+def run_one(ht, suite, config, task, tag):
+    rid, run = ht.new_run(task)
+    prompt = ht.prompt_for(run)
+    work = tempfile.mkdtemp(prefix="pbh_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
+    home, tabs_before = None, None
+    if config in ("pb", "pbx"):
+        home = tempfile.mkdtemp(prefix="pbh_home_")
+        env.update(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_EXT_PORT="0", PROVENANCE_BROWSER_TARGET="own",
+                   PROVENANCE_BROWSER_IDLE="900")
+    if config == "pb":
+        full = (prompt + " Browse only with the `provenance-browser` CLI through Bash; you may Read the image and "
+                "downloaded files it prints. " + NOFETCH + SUFFIX + "\n\n<skill>\n" + skill() + "\n</skill>")
+        cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--no-chrome",
+               "--disallowedTools", "WebFetch,WebSearch,Agent,Task", "--permission-mode", "bypassPermissions"]
+    elif config == "cic":
+        full = prompt + " Use the Claude in Chrome browser tools; you may read downloaded files from disk. " + \
+            NOFETCH + SUFFIX
+        cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--chrome",
+               "--permission-mode", "bypassPermissions"]
+    else:
+        cmd = [CODEX, "exec", "--json", "--skip-git-repo-check", "--ephemeral",
+               "--dangerously-bypass-approvals-and-sandbox", "-C", work, "-m", CODEX_MODEL,
+               "-c", f"model_reasoning_effort={CODEX_EFFORT}"]
+        for plug in ("unified-computer-use", "computer-use"):
+            cmd += ["-c", f'plugins."{plug}@openai-bundled".enabled=false']
+        if config == "pbx":
+            for plug in ("chrome", "browser"):
+                cmd += ["-c", f'plugins."{plug}@openai-bundled".enabled=false']
+            cmd += ["-c", "mcp_servers.node_repl.enabled=false", "-c", "web_search=disabled"]
+            full = (prompt + " Browse only with the `provenance-browser` CLI through your shell; you may view the "
+                    "image and downloaded files it prints. " + NOFETCH + SUFFIX + "\n\n<skill>\n" + skill() +
+                    "\n</skill>")
+        else:
+            root, sk = chrome_skill()
+            full = (prompt + " Use [@Chrome](plugin://chrome@openai-bundled): the Chrome plugin's browser-client in "
+                    f"the Node REPL js tool (plugin root {root}). You may read downloaded files from disk. Close the "
+                    "tabs you opened before you answer. " + NOFETCH + SUFFIX +
+                    "\n\n<skill name=\"control-chrome\">\n" + sk + "\n</skill>")
+            tabs_before = chrome_tabs()
+        cmd.append(full)
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=900,
+                           stdin=subprocess.DEVNULL)
+        out, timed_out = p.stdout, False
+    except subprocess.TimeoutExpired as e:
+        out, timed_out = (e.stdout.decode() if isinstance(e.stdout, bytes) else e.stdout or ""), True
+    dur = time.time() - t0
+    os.makedirs(TX, exist_ok=True)
+    with open(os.path.join(TX, f"{tag}-{config}-{task}-{rid}.jsonl"), "w") as f:
+        f.write(out)
+    parse = parse_codex if config in CODEX_CFGS else parse_claude
+    calls, names, viol, result, tok_in, tok_out, cost = parse(out, config)
     m = re.search(r"ANSWER:.*", result, re.S)
     ans = m.group(0) if m else (result.strip().splitlines() or [""])[-1]
     ok, why = ht.check(rid, result)
@@ -130,14 +253,18 @@ def run_one(ht, suite, config, task, tag):
     if home:
         subprocess.run(["provenance-browser", "stop"], env=env, capture_output=True, timeout=60)
         shutil.rmtree(home, ignore_errors=True)
+    closed = 0
+    if config == "cxc":
+        closed = close_new_tabs(tabs_before, ("127.0.0.1:", "localhost:") + getattr(ht, "DOMAINS", ()))
     for f in glob.glob(os.path.expanduser(f"~/Downloads/*-{rid}*.csv")):  # Chrome's downloads from this run only
         os.remove(f)
     shutil.rmtree(work, ignore_errors=True)
-    rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tag": tag, "config": config, "task": task, "model": MODEL,
+    rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tag": tag, "config": config, "task": task,
+           "model": CODEX_MODEL + "@" + CODEX_EFFORT if config in CODEX_CFGS else MODEL,
            "ok": ok, "tokens": tok_in + tok_out, "tok_in": tok_in, "tok_out": tok_out, "tool_calls": calls,
-           "tools": names, "violations": viol, "secs": round(dur), "timed_out": timed_out,
-           "cost": round(sum(m.get("costUSD", 0) for m in models.values()), 4)}
-    detail = dict(rec, suite=suite, rid=rid, answer=ans[:200].replace(os.path.expanduser("~"), "~"), why=why[:300])
+           "tools": names, "violations": viol, "secs": round(dur), "timed_out": timed_out, "cost": cost}
+    detail = dict(rec, suite=suite, rid=rid, answer=ans[:200].replace(os.path.expanduser("~"), "~"), why=why[:300],
+                  tabs_closed=closed)
     with LOG_LOCK:
         os.makedirs(RESULTS, exist_ok=True)
         with open(runs_file(suite), "a") as f:
@@ -145,13 +272,13 @@ def run_one(ht, suite, config, task, tag):
         with open(os.path.join(TASK_DIR, "runs_detail.jsonl"), "a") as f:  # private: answers and verdicts
             f.write(json.dumps(detail) + "\n")
         print(f"{config:3} {task:8} ok={ok!s:5} tok={rec['tokens']:>9,} calls={calls:>3} secs={rec['secs']:>4} "
-              f"viol={viol} | {ans[:80]!r} | {why[:120]}", flush=True)
+              f"viol={viol} tabs={closed} | {ans[:80]!r} | {why[:120]}", flush=True)
     return rec
 
 
 def table(tags, suite):
     recs = load(tags, suite)
-    cfgs = [c for c in ("pb", "cic") if any(r["config"] == c for r in recs)]
+    cfgs = [c for c in CFGS if any(r["config"] == c for r in recs)]
     print("| task | " + " | ".join(f"{c} pass | {c} tokens | {c} calls | {c} secs" for c in cfgs) + " |")
     print("|---|" + "---|" * (4 * len(cfgs)))
     for task in list(dict.fromkeys(r["task"] for r in recs)) + ["**all**"]:
@@ -185,7 +312,7 @@ def main(argv):
     if argv[0] == "table":
         table([t for t in opts.get("tag", "").split(",") if t], suite)
         return 0
-    ht = tasks()
+    ht = tasks(suite)
     ht.serve()
     todo, reps, tag = pos or list(ht.SUITES[suite]), int(opts.get("reps", 1)), opts.get("tag", "dev")
 

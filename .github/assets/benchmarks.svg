@@ -1,61 +1,111 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="418" viewBox="0 0 900 418" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
-<rect x="0.5" y="0.5" width="899" height="417" rx="12" fill="#ffffff" stroke="#e3e6eb"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640" viewBox="0 0 900 640" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<rect x="0.5" y="0.5" width="899" height="639" rx="12" fill="#ffffff" stroke="#e3e6eb"/>
 <image x="28" y="22" width="44" height="44" href="data:image/png;base64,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"/>
-<text x="84" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome</text>
-<text x="84" y="60" font-size="12.5" fill="#6b7280">Same model (Claude Opus 5.5), same tasks, averages per run. Labels: runs passed.</text>
-<rect x="610" y="27" width="12" height="12" rx="2" fill="#f07a1a"/>
-<text x="628" y="38" font-size="12.5" fill="#1d2330">Provenance Browser</text>
-<rect x="760" y="27" width="12" height="12" rx="2" fill="#8a94a6"/>
-<text x="778" y="38" font-size="12.5" fill="#1d2330">Claude in Chrome</text>
-<text x="200" y="84" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">TOKENS PER RUN</text>
-<text x="610" y="84" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">TOOL CALLS PER RUN</text>
-<line x1="28" y1="92" x2="872" y2="92" stroke="#eef0f3"/>
-<text x="28" y="122" font-size="14" font-weight="600" fill="#1d2330">Public sites</text>
-<text x="28" y="141" font-size="12" fill="#6b7280">15 tasks</text>
-<rect x="200" y="106" width="53.8" height="20" rx="4" fill="#f07a1a"/>
-<text x="261.8" y="120.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">101k</tspan><tspan fill="#6b7280"> · 15/15</tspan></text>
-<rect x="610" y="106" width="19.8" height="20" rx="4" fill="#f07a1a"/>
-<text x="637.8" y="120.5" font-size="12.5" font-weight="600" fill="#1d2330">3.1</text>
-<rect x="200" y="132" width="196.3" height="20" rx="4" fill="#8a94a6"/>
-<text x="404.3" y="146.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">369k</tspan><tspan fill="#6b7280"> · 15/15</tspan></text>
-<rect x="610" y="132" width="84.3" height="20" rx="4" fill="#8a94a6"/>
-<text x="702.3" y="146.5" font-size="12.5" font-weight="600" fill="#1d2330">13.2</text>
-<text x="872" y="136" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">3.6×</text>
-<line x1="28" y1="170" x2="872" y2="170" stroke="#eef0f3"/>
-<text x="28" y="200" font-size="14" font-weight="600" fill="#1d2330">Capability gate</text>
-<text x="28" y="219" font-size="12" fill="#6b7280">33 tasks</text>
-<rect x="200" y="184" width="72.4" height="20" rx="4" fill="#f07a1a"/>
-<text x="280.4" y="198.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">136k</tspan><tspan fill="#6b7280"> · 33/33</tspan></text>
-<rect x="610" y="184" width="29.4" height="20" rx="4" fill="#f07a1a"/>
-<text x="647.4" y="198.5" font-size="12.5" font-weight="600" fill="#1d2330">4.6</text>
-<rect x="200" y="210" width="189.2" height="20" rx="4" fill="#8a94a6"/>
-<text x="397.2" y="224.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">356k</tspan><tspan fill="#6b7280"> · 33/33</tspan></text>
-<rect x="610" y="210" width="88.1" height="20" rx="4" fill="#8a94a6"/>
-<text x="706.1" y="224.5" font-size="12.5" font-weight="600" fill="#1d2330">13.8</text>
-<text x="872" y="214" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">2.6×</text>
-<line x1="28" y1="248" x2="872" y2="248" stroke="#eef0f3"/>
-<text x="28" y="278" font-size="14" font-weight="600" fill="#1d2330">Hard multi-step</text>
-<text x="28" y="297" font-size="12" fill="#6b7280">21 tasks</text>
-<rect x="200" y="262" width="116.8" height="20" rx="4" fill="#f07a1a"/>
-<text x="324.8" y="276.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">220k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
-<rect x="610" y="262" width="50.5" height="20" rx="4" fill="#f07a1a"/>
-<text x="668.5" y="276.5" font-size="12.5" font-weight="600" fill="#1d2330">7.9</text>
-<rect x="200" y="288" width="305.6" height="20" rx="4" fill="#8a94a6"/>
-<text x="513.6" y="302.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">574k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
-<rect x="610" y="288" width="130.4" height="20" rx="4" fill="#8a94a6"/>
-<text x="748.4" y="302.5" font-size="12.5" font-weight="600" fill="#1d2330">20.4</text>
-<text x="872" y="292" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">2.6×</text>
-<line x1="28" y1="326" x2="872" y2="326" stroke="#eef0f3"/>
-<text x="28" y="356" font-size="14" font-weight="600" fill="#1d2330">Image-heavy</text>
-<text x="28" y="375" font-size="12" fill="#6b7280">21 tasks</text>
-<rect x="200" y="340" width="116.0" height="20" rx="4" fill="#f07a1a"/>
-<text x="324.0" y="354.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">218k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
-<rect x="610" y="340" width="50.8" height="20" rx="4" fill="#f07a1a"/>
-<text x="668.8" y="354.5" font-size="12.5" font-weight="600" fill="#1d2330">8.0</text>
-<rect x="200" y="366" width="209.1" height="20" rx="4" fill="#8a94a6"/>
-<text x="417.1" y="380.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">393k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
-<rect x="610" y="366" width="90.9" height="20" rx="4" fill="#8a94a6"/>
-<text x="708.9" y="380.5" font-size="12.5" font-weight="600" fill="#1d2330">14.2</text>
-<text x="872" y="370" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">1.8×</text>
-<text x="872" y="84" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em" text-anchor="end">FEWER TOKENS</text>
+<text x="84" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome and Codex in Chrome</text>
+<text x="84" y="60" font-size="12.5" fill="#6b7280">Each pair runs one model on the same tasks (Claude Code, Codex CLI at medium reasoning). Per-run averages; labels: runs passed.</text>
+<text x="84" y="94" font-size="12.5" font-weight="600" fill="#1d2330">Claude Opus 5.5:</text>
+<rect x="203" y="83" width="12" height="12" rx="2" fill="#f07a1a"/>
+<text x="221" y="94" font-size="12.5" fill="#1d2330">Provenance Browser</text>
+<rect x="357" y="83" width="12" height="12" rx="2" fill="#8a94a6"/>
+<text x="375" y="94" font-size="12.5" fill="#1d2330">Claude in Chrome</text>
+<text x="519.6" y="94" font-size="12.5" font-weight="600" fill="#1d2330">GPT-6.2-Sol:</text>
+<rect x="609" y="83" width="12" height="12" rx="2" fill="#b8500a"/>
+<text x="627" y="94" font-size="12.5" fill="#1d2330">Provenance Browser</text>
+<rect x="763" y="83" width="12" height="12" rx="2" fill="#3f4a5c"/>
+<text x="781" y="94" font-size="12.5" fill="#1d2330">Codex in Chrome</text>
+<text x="200" y="120" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">TOKENS PER RUN</text>
+<text x="590" y="120" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">TOOL CALLS PER RUN</text>
+<text x="872" y="120" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em" text-anchor="end">FEWER TOKENS</text>
+<line x1="28" y1="128" x2="872" y2="128" stroke="#eef0f3"/>
+<text x="28" y="160" font-size="14" font-weight="600" fill="#1d2330">Public sites</text>
+<text x="28" y="179" font-size="12" fill="#6b7280">15 tasks</text>
+<rect x="200" y="140" width="48.0" height="18" rx="4" fill="#f07a1a"/>
+<text x="256.0" y="153.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">101k</tspan><tspan fill="#6b7280"> · 15/15</tspan></text>
+<rect x="590" y="140" width="15.2" height="18" rx="4" fill="#f07a1a"/>
+<text x="613.2" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">3.1</text>
+<rect x="200" y="162" width="175.2" height="18" rx="4" fill="#8a94a6"/>
+<text x="383.2" y="175.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">369k</tspan><tspan fill="#6b7280"> · 15/15</tspan></text>
+<rect x="590" y="162" width="64.6" height="18" rx="4" fill="#8a94a6"/>
+<text x="662.6" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">13.2</text>
+<text x="872" y="164" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">3.6×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="178" font-size="10.5" fill="#6b7280" text-anchor="end">Claude Opus 5.5</text>
+<rect x="200" y="196" width="35.4" height="18" rx="4" fill="#b8500a"/>
+<text x="243.4" y="209.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">75k</tspan><tspan fill="#6b7280"> · 15/15</tspan></text>
+<rect x="590" y="196" width="18.9" height="18" rx="4" fill="#b8500a"/>
+<text x="616.9" y="209.5" font-size="12.5" font-weight="600" fill="#1d2330">3.9</text>
+<rect x="200" y="218" width="123.7" height="18" rx="4" fill="#3f4a5c"/>
+<text x="331.7" y="231.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">260k</tspan><tspan fill="#6b7280"> · 15/15</tspan></text>
+<rect x="590" y="218" width="29.4" height="18" rx="4" fill="#3f4a5c"/>
+<text x="627.4" y="231.5" font-size="12.5" font-weight="600" fill="#1d2330">6.0</text>
+<text x="872" y="220" font-size="13" font-weight="700" fill="#b8500a" text-anchor="end">3.5×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="234" font-size="10.5" fill="#6b7280" text-anchor="end">GPT-6.2-Sol</text>
+<line x1="28" y1="252" x2="872" y2="252" stroke="#eef0f3"/>
+<text x="28" y="284" font-size="14" font-weight="600" fill="#1d2330">Capability gate</text>
+<text x="28" y="303" font-size="12" fill="#6b7280">33 tasks</text>
+<rect x="200" y="264" width="64.6" height="18" rx="4" fill="#f07a1a"/>
+<text x="272.6" y="277.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">136k</tspan><tspan fill="#6b7280"> · 33/33</tspan></text>
+<rect x="590" y="264" width="22.5" height="18" rx="4" fill="#f07a1a"/>
+<text x="620.5" y="277.5" font-size="12.5" font-weight="600" fill="#1d2330">4.6</text>
+<rect x="200" y="286" width="168.9" height="18" rx="4" fill="#8a94a6"/>
+<text x="376.9" y="299.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">356k</tspan><tspan fill="#6b7280"> · 33/33</tspan></text>
+<rect x="590" y="286" width="67.6" height="18" rx="4" fill="#8a94a6"/>
+<text x="665.6" y="299.5" font-size="12.5" font-weight="600" fill="#1d2330">13.8</text>
+<text x="872" y="288" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">2.6×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="302" font-size="10.5" fill="#6b7280" text-anchor="end">Claude Opus 5.5</text>
+<rect x="200" y="320" width="36.6" height="18" rx="4" fill="#b8500a"/>
+<text x="244.6" y="333.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">77k</tspan><tspan fill="#6b7280"> · 33/33</tspan></text>
+<rect x="590" y="320" width="18.8" height="18" rx="4" fill="#b8500a"/>
+<text x="616.8" y="333.5" font-size="12.5" font-weight="600" fill="#1d2330">3.8</text>
+<rect x="200" y="342" width="123.0" height="18" rx="4" fill="#3f4a5c"/>
+<text x="331.0" y="355.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">259k</tspan><tspan fill="#6b7280"> · 32/33</tspan></text>
+<rect x="590" y="342" width="33.7" height="18" rx="4" fill="#3f4a5c"/>
+<text x="631.7" y="355.5" font-size="12.5" font-weight="600" fill="#1d2330">6.9</text>
+<text x="872" y="344" font-size="13" font-weight="700" fill="#b8500a" text-anchor="end">3.4×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="358" font-size="10.5" fill="#6b7280" text-anchor="end">GPT-6.2-Sol</text>
+<line x1="28" y1="376" x2="872" y2="376" stroke="#eef0f3"/>
+<text x="28" y="408" font-size="14" font-weight="600" fill="#1d2330">Hard multi-step</text>
+<text x="28" y="427" font-size="12" fill="#6b7280">21 tasks</text>
+<rect x="200" y="388" width="104.3" height="18" rx="4" fill="#f07a1a"/>
+<text x="312.3" y="401.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">220k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="388" width="38.7" height="18" rx="4" fill="#f07a1a"/>
+<text x="636.7" y="401.5" font-size="12.5" font-weight="600" fill="#1d2330">7.9</text>
+<rect x="200" y="410" width="272.7" height="18" rx="4" fill="#8a94a6"/>
+<text x="480.7" y="423.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">574k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="410" width="100.0" height="18" rx="4" fill="#8a94a6"/>
+<text x="698.0" y="423.5" font-size="12.5" font-weight="600" fill="#1d2330">20.4</text>
+<text x="872" y="412" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">2.6×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="426" font-size="10.5" fill="#6b7280" text-anchor="end">Claude Opus 5.5</text>
+<rect x="200" y="444" width="51.0" height="18" rx="4" fill="#b8500a"/>
+<text x="259.0" y="457.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">107k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="444" width="28.4" height="18" rx="4" fill="#b8500a"/>
+<text x="626.4" y="457.5" font-size="12.5" font-weight="600" fill="#1d2330">5.8</text>
+<rect x="200" y="466" width="178.1" height="18" rx="4" fill="#3f4a5c"/>
+<text x="386.1" y="479.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">375k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="466" width="48.7" height="18" rx="4" fill="#3f4a5c"/>
+<text x="646.7" y="479.5" font-size="12.5" font-weight="600" fill="#1d2330">10.0</text>
+<text x="872" y="468" font-size="13" font-weight="700" fill="#b8500a" text-anchor="end">3.5×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="482" font-size="10.5" fill="#6b7280" text-anchor="end">GPT-6.2-Sol</text>
+<line x1="28" y1="500" x2="872" y2="500" stroke="#eef0f3"/>
+<text x="28" y="532" font-size="14" font-weight="600" fill="#1d2330">Image-heavy</text>
+<text x="28" y="551" font-size="12" fill="#6b7280">21 tasks</text>
+<rect x="200" y="512" width="103.5" height="18" rx="4" fill="#f07a1a"/>
+<text x="311.5" y="525.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">218k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="512" width="38.9" height="18" rx="4" fill="#f07a1a"/>
+<text x="636.9" y="525.5" font-size="12.5" font-weight="600" fill="#1d2330">8.0</text>
+<rect x="200" y="534" width="186.7" height="18" rx="4" fill="#8a94a6"/>
+<text x="394.7" y="547.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">393k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="534" width="69.7" height="18" rx="4" fill="#8a94a6"/>
+<text x="667.7" y="547.5" font-size="12.5" font-weight="600" fill="#1d2330">14.2</text>
+<text x="872" y="536" font-size="13" font-weight="700" fill="#f07a1a" text-anchor="end">1.8×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="550" font-size="10.5" fill="#6b7280" text-anchor="end">Claude Opus 5.5</text>
+<rect x="200" y="568" width="38.6" height="18" rx="4" fill="#b8500a"/>
+<text x="246.6" y="581.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">81k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="568" width="15.6" height="18" rx="4" fill="#b8500a"/>
+<text x="613.6" y="581.5" font-size="12.5" font-weight="600" fill="#1d2330">3.2</text>
+<rect x="200" y="590" width="104.1" height="18" rx="4" fill="#3f4a5c"/>
+<text x="312.1" y="603.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">219k</tspan><tspan fill="#6b7280"> · 21/21</tspan></text>
+<rect x="590" y="590" width="26.8" height="18" rx="4" fill="#3f4a5c"/>
+<text x="624.8" y="603.5" font-size="12.5" font-weight="600" fill="#1d2330">5.5</text>
+<text x="872" y="592" font-size="13" font-weight="700" fill="#b8500a" text-anchor="end">2.7×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0"></tspan></text>
+<text x="872" y="606" font-size="10.5" fill="#6b7280" text-anchor="end">GPT-6.2-Sol</text>
 </svg>

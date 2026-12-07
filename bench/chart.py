@@ -1,34 +1,40 @@
-"""Render .github/assets/benchmarks.svg: tokens and tool calls per run, Provenance Browser vs Claude in Chrome.
+"""Render .github/assets/benchmarks.svg: tokens and tool calls per run, Provenance Browser against each agent's own
+Chrome tool. Two pairs per suite, each on one model: Claude Code (Claude Opus 5.5) with Provenance Browser vs Claude in
+Chrome, and Codex CLI (GPT-6.2-Sol, medium) with Provenance Browser vs Codex in Chrome.
 
-  python3 bench/chart.py [--tag T,...]     default: the published set (bench/run.py PUBLISHED)
+  python3 bench/chart.py [--tag T,...] [--png out.png]   default: the published set (bench/run.py PUBLISHED)
 
-The first two suites are fixed numbers from earlier runs (see README); the hard and image-heavy suites are read from
-bench/results/{hard,image}_runs.jsonl. --tag filters the hard suite only."""
-import os, sys
+The Claude pair's public-site and capability-gate rows are fixed numbers from earlier runs (see README); everything
+else is read from bench/results/<suite>_runs.jsonl. --tag filters the measured rows; --png also renders a PNG
+(QuickLook) to look at."""
+import os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), ".github", "assets", "benchmarks.svg")
-PB, CIC = "#f07a1a", "#8a94a6"
+PB, CIC, PBX, CXC = "#f07a1a", "#8a94a6", "#b8500a", "#3f4a5c"
+PAIRS = (("Claude Opus 5.5", "pb", "cic"), ("GPT-6.2-Sol", "pbx", "cxc"))  # (model, Provenance Browser, rival)
+COLORS = {"pb": PB, "cic": CIC, "pbx": PBX, "cxc": CXC}
+SUITES = (("public", "Public sites"), ("gate", "Capability gate"), ("hard", "Hard multi-step"),
+          ("image", "Image-heavy"))
 
-FIXED = [  # (suite, label, {cfg: (passed, runs, avg tokens, avg calls, avg secs)})
-    ("Public sites", "15 tasks", {"pb": (15, 15, 101144, 3.1, 20), "cic": (15, 15, 368917, 13.2, 39)}),
-    ("Capability gate", "33 tasks", {"pb": (33, 33, 136024, 4.6, 20), "cic": (33, 33, 355687, 13.8, 46)}),
-]
+FIXED = {  # suite: {cfg: (passed, runs, avg tokens, avg calls, avg secs)}
+    "public": {"pb": (15, 15, 101144, 3.1, 20), "cic": (15, 15, 368917, 13.2, 39)},
+    "gate": {"pb": (33, 33, 136024, 4.6, 20), "cic": (33, 33, 355687, 13.8, 46)},
+}
 
 
-def measured(suite, title, tags=None):
+def measured(suite, tags=None):
     sys.path.insert(0, HERE)
     import run
     recs = run.load(tags, suite)
-    out = {}
-    for c in ("pb", "cic"):
+    out = dict(FIXED.get(suite, {}))
+    for c in COLORS:
         rs = [r for r in recs if r["config"] == c]
-        if rs:
+        if rs and c not in out:
             n = len(rs)
             out[c] = (sum(r["ok"] for r in rs), n, sum(r["tokens"] for r in rs) / n,
                       sum(r["tool_calls"] for r in rs) / n, sum(r["secs"] for r in rs) / n)
-    nruns = max(v[1] for v in out.values()) if out else 0  # runs per tool
-    return (title, f"{nruns} tasks", out) if len(out) == 2 else None
+    return out
 
 
 def icon_tag(x, y, size):
@@ -50,63 +56,89 @@ def icon_tag(x, y, size):
 
 
 def svg(suites):
-    W, top, gh = 900, 92, 78
-    H = top + gh * len(suites) + 14
-    x0, w0 = 200, 330   # tokens panel
-    x1, w1 = 610, 150   # calls panel
-    tmax = max(v[2] for _, _, d in suites for v in d.values()) * 1.08
-    cmax = max(v[3] for _, _, d in suites for v in d.values()) * 1.15
+    """suites: [(title, "N tasks", {cfg: stats})], each pair drawn only when both of its configs have numbers."""
+    W, top, bar, step, gap = 900, 128, 18, 22, 12
+    rows = [(t, n, d, [p for p in PAIRS if p[1] in d and p[2] in d]) for t, n, d in suites]
+    hs = [24 + len(ps) * 2 * step + (len(ps) - 1) * gap for *_, ps in rows]
+    H = top + sum(hs) + 16
+    x0, w0 = 200, 300   # tokens panel
+    x1, w1 = 590, 120   # calls panel
+    vals = [d[c] for _, _, d, ps in rows for p in ps for c in p[1:]]
+    tmax = max(v[2] for v in vals) * 1.1
+    cmax = max(v[3] for v in vals) * 1.2
     f = 'font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"'
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" {f}>',
          f'<rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="12" fill="#ffffff" stroke="#e3e6eb"/>',
          icon_tag(28, 22, 44),
-         '<text x="84" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome'
-         '</text>',
-         '<text x="84" y="60" font-size="12.5" fill="#6b7280">Same model (Claude Opus 5.5), same tasks, '
-         'averages per run. Labels: runs passed.</text>',
-         f'<rect x="{W - 290}" y="27" width="12" height="12" rx="2" fill="{PB}"/>',
-         f'<text x="{W - 272}" y="38" font-size="12.5" fill="#1d2330">Provenance Browser</text>',
-         f'<rect x="{W - 140}" y="27" width="12" height="12" rx="2" fill="{CIC}"/>',
-         f'<text x="{W - 122}" y="38" font-size="12.5" fill="#1d2330">Claude in Chrome</text>',
-         f'<text x="{x0}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">'
-         'TOKENS PER RUN</text>',
-         f'<text x="{x1}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">'
-         'TOOL CALLS PER RUN</text>']
-    for i, (name, ntask, d) in enumerate(suites):
-        y = top + i * gh
+         '<text x="84" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome '
+         'and Codex in Chrome</text>',
+         '<text x="84" y="60" font-size="12.5" fill="#6b7280">Each pair runs one model on the same tasks (Claude Code, '
+         'Codex CLI at medium reasoning). Per-run averages; labels: runs passed.</text>']
+    lx = 84
+    for model, a, b in PAIRS:
+        o.append(f'<text x="{lx}" y="{94}" font-size="12.5" font-weight="600" fill="#1d2330">{model}:</text>')
+        lx += 8 + len(model) * 7.4
+        for c, name in ((a, "Provenance Browser"), (b, "Claude in Chrome" if b == "cic" else "Codex in Chrome")):
+            o.append(f'<rect x="{lx:.0f}" y="83" width="12" height="12" rx="2" fill="{COLORS[c]}"/>')
+            o.append(f'<text x="{lx + 18:.0f}" y="94" font-size="12.5" fill="#1d2330">{name}</text>')
+            lx += 18 + len(name) * 6.9 + 12
+        lx += 22
+    o += [f'<text x="{x0}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">'
+          'TOKENS PER RUN</text>',
+          f'<text x="{x1}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">'
+          'TOOL CALLS PER RUN</text>',
+          f'<text x="{W - 28}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" '
+          'letter-spacing=".04em" text-anchor="end">FEWER TOKENS</text>']
+    y = top
+    for (name, ntask, d, ps), h in zip(rows, hs):
         o.append(f'<line x1="28" y1="{y}" x2="{W - 28}" y2="{y}" stroke="#eef0f3"/>')
-        o.append(f'<text x="28" y="{y + 30}" font-size="14" font-weight="600" fill="#1d2330">{name}</text>')
-        o.append(f'<text x="28" y="{y + 49}" font-size="12" fill="#6b7280">{ntask}</text>')
-        for k, (c, col) in enumerate((("pb", PB), ("cic", CIC))):
-            ok, n, tok, calls, _ = d[c]
-            by = y + 14 + k * 26
-            tw, cw = max(2, w0 * tok / tmax), max(2, w1 * calls / cmax)
-            o.append(f'<rect x="{x0}" y="{by}" width="{tw:.1f}" height="20" rx="4" fill="{col}"/>')
-            o.append(f'<text x="{x0 + tw + 8:.1f}" y="{by + 14.5}" font-size="12.5" fill="#1d2330">'
-                     f'<tspan font-weight="600">{tok / 1000:.0f}k</tspan><tspan fill="#6b7280"> · {ok}/{n}</tspan>'
-                     '</text>')
-            o.append(f'<rect x="{x1}" y="{by}" width="{cw:.1f}" height="20" rx="4" fill="{col}"/>')
-            o.append(f'<text x="{x1 + cw + 8:.1f}" y="{by + 14.5}" font-size="12.5" font-weight="600" '
-                     f'fill="#1d2330">{calls:.1f}</text>')
-        ratio = d["cic"][2] / d["pb"][2]
-        o.append(f'<text x="{W - 28}" y="{y + 44}" font-size="13" font-weight="700" fill="{PB}" '
-                 f'text-anchor="end">{ratio:.1f}×</text>')
-    o.append(f'<text x="{W - 28}" y="{top - 8}" font-size="11.5" font-weight="600" fill="#6b7280" '
-             'letter-spacing=".04em" text-anchor="end">FEWER TOKENS</text>')
+        o.append(f'<text x="28" y="{y + 32}" font-size="14" font-weight="600" fill="#1d2330">{name}</text>')
+        o.append(f'<text x="28" y="{y + 51}" font-size="12" fill="#6b7280">{ntask}</text>')
+        by = y + 12
+        for model, a, b in ps:
+            for c in (a, b):
+                ok, n, tok, calls, _ = d[c]
+                tw, cw = max(2, w0 * tok / tmax), max(2, w1 * calls / cmax)
+                o.append(f'<rect x="{x0}" y="{by}" width="{tw:.1f}" height="{bar}" rx="4" fill="{COLORS[c]}"/>')
+                o.append(f'<text x="{x0 + tw + 8:.1f}" y="{by + 13.5}" font-size="12.5" fill="#1d2330">'
+                         f'<tspan font-weight="600">{tok / 1000:.0f}k</tspan><tspan fill="#6b7280"> · {ok}/{n}'
+                         '</tspan></text>')
+                o.append(f'<rect x="{x1}" y="{by}" width="{cw:.1f}" height="{bar}" rx="4" fill="{COLORS[c]}"/>')
+                o.append(f'<text x="{x1 + cw + 8:.1f}" y="{by + 13.5}" font-size="12.5" font-weight="600" '
+                         f'fill="#1d2330">{calls:.1f}</text>')
+                by += step
+            ratio = d[b][2] / d[a][2]
+            mid = by - step + 2
+            o.append(f'<text x="{W - 28}" y="{mid}" font-size="13" font-weight="700" fill="{COLORS[a]}" '
+                     f'text-anchor="end">{ratio:.1f}×<tspan font-size="11" font-weight="400" fill="#6b7280" dx="0">'
+                     '</tspan></text>')
+            o.append(f'<text x="{W - 28}" y="{mid + 14}" font-size="10.5" fill="#6b7280" text-anchor="end">'
+                     f'{model}</text>')
+            by += gap
+        y += h
     o.append("</svg>")
     return "\n".join(o) + "\n"
 
 
 def main(argv):
     tags = argv[argv.index("--tag") + 1].split(",") if "--tag" in argv else None
-    suites = list(FIXED)
-    for row in (measured("hard", "Hard multi-step", tags), measured("image", "Image-heavy")):
-        if row:
-            suites.append(row)
+    suites = []
+    for key, title in SUITES:
+        d = measured(key, tags)
+        ps = [p for p in PAIRS if p[1] in d and p[2] in d]
+        if ps:
+            nruns = max(d[c][1] for p in ps for c in p[1:])  # runs per tool
+            suites.append((title, f"{nruns} tasks", d))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as fh:
         fh.write(svg(suites))
     print(OUT, [s[0] for s in suites])
+    if "--png" in argv:
+        png = argv[argv.index("--png") + 1]
+        d = os.path.dirname(os.path.abspath(png))
+        subprocess.run(["qlmanage", "-t", "-s", "1800", "-o", d, OUT], capture_output=True, timeout=60)
+        os.replace(os.path.join(d, os.path.basename(OUT) + ".png"), png)
+        print(png)
 
 
 if __name__ == "__main__":
