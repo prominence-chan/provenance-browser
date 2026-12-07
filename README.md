@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/assets/benchmarks.svg" alt="Tokens and tool calls per run, Provenance Browser vs Claude in Chrome" width="100%">
+<img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks.svg" alt="Tokens and tool calls per run, Provenance Browser vs Claude in Chrome" width="100%">
 
 # Provenance Browser
 
@@ -55,7 +55,7 @@ point on a picture the tool gave you.
 `provenance-browser help all` lists every command.
 
 The MCP server (`provenance-browser mcp`) exposes two tools with the same syntax, `browser` and `browser_batch`;
-its whole surface is about 510 tokens. Agents with a shell can skip MCP and use the CLI with [SKILL.md](SKILL.md)
+its whole surface is about 510 tokens. Agents with a shell can skip MCP and use the CLI with [SKILL.md](src/provenance_browser/SKILL.md)
 (about 640 tokens). Every screenshot and crop gets a handle (`shot#3`) and the daemon keeps the last 50, so over MCP
 only the crops that matter are attached; the rest cost one line until `view shot#3`. A host that trims history can
 replace old image blocks with `[image shot#3: view shot#3]` without losing them. From Python:
@@ -134,7 +134,7 @@ Every image task passed 3/3 for both tools; average cost per task $0.21 vs $0.43
 `gauge` is the weakest for Provenance Browser: its first-look crop is downscaled, so agents zoom into each dial (or download it and measure the needle) before
 answering. Every run is in [bench/results/image_runs.jsonl](bench/results/image_runs.jsonl).
 
-Provenance Browser ran headless on its own Chromium with [SKILL.md](SKILL.md) in the prompt; Claude in Chrome
+Provenance Browser ran headless on its own Chromium with [SKILL.md](src/provenance_browser/SKILL.md) in the prompt; Claude in Chrome
 drove a real Chrome. Tokens include cache reads and writes across the whole session. The first two suites were
 measured on the pre-release build of the same engine. With the private fixtures in `$PB_BENCH_TASKS`:
 `python3 bench/run.py run --suite hard --reps 3` (or `--suite image`).
@@ -156,7 +156,7 @@ measured on the pre-release build of the same engine. With the private fixtures 
 Captchas are flagged, never solved. Password and payment fields are refused without explicit confirmation. Page
 text is treated as data, not instructions. In your Chrome the agent stays in its own tab group, `chrome://` and
 extension pages are off limits, and pairing is local-only with a mutual HMAC check
-([details](extension/README.md)).
+([details](src/provenance_browser/extension/README.md)).
 
 ## Configuration
 

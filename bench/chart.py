@@ -1,4 +1,4 @@
-"""Render assets/benchmarks.svg: tokens and tool calls per run, Provenance Browser vs Claude in Chrome.
+"""Render .github/assets/benchmarks.svg: tokens and tool calls per run, Provenance Browser vs Claude in Chrome.
 
   python3 bench/chart.py [--tag T,...]     default: the published set (bench/run.py PUBLISHED)
 
@@ -7,7 +7,7 @@ bench/results/{hard,image}_runs.jsonl. --tag filters the hard suite only."""
 import os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(os.path.dirname(HERE), "assets", "benchmarks.svg")
+OUT = os.path.join(os.path.dirname(HERE), ".github", "assets", "benchmarks.svg")
 PB, CIC = "#f07a1a", "#8a94a6"
 
 FIXED = [  # (suite, label, {cfg: (passed, runs, avg tokens, avg calls, avg secs)})
@@ -32,9 +32,9 @@ def measured(suite, title, tags=None):
 
 
 def icon_tag(x, y, size):
-    """assets/icon.png inlined as a data URI (GitHub's image proxy won't load external files inside an SVG)."""
+    """.github/assets/icon.png inlined as a data URI (GitHub's image proxy won't load external files inside an SVG)."""
     import base64, io
-    path = os.path.join(os.path.dirname(HERE), "assets", "icon.png")
+    path = os.path.join(os.path.dirname(HERE), ".github", "assets", "icon.png")
     try:
         from PIL import Image
         im = Image.open(path).convert("RGBA")

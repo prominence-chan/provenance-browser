@@ -1,6 +1,6 @@
 """Render the extension's toolbar icons from one square source image.
 
-    python3 scripts/make_icons.py <source.png> [extension dir]
+    python3 .github/scripts/make_icons.py <source.png> [extension dir]
 
 icon128 keeps 112 px of art inside 8 px transparent padding; icon48 and icon16 are full-bleed with a light unsharp mask
 so they stay crisp in the toolbar."""
@@ -25,7 +25,7 @@ def main(argv):
     if not argv:
         print(__doc__)
         return 1
-    out = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    out = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                                                      "src", "provenance_browser", "extension")
     im = Image.open(argv[0]).convert("RGBA")
     if im.width != im.height:
