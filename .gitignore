@@ -8,11 +8,12 @@ dist/
 
 # benchmark task fixtures are private (see bench/run.py); never commit them
 bench/*_tasks.py
-# ...except the public suites (MiniWoB++ and WebVoyager tasks are public already)
+# ...except the public suites (MiniWoB++, WebVoyager and WebGames are public already)
 !bench/miniwob_tasks.py
 !bench/webvoyager_tasks.py
 # ...and the public hard benchmarks (Online-Mind2Web and Odysseys subsets; task data in bench/data/)
 !bench/om2w_tasks.py
 !bench/odysseys_tasks.py
+!bench/webgames_tasks.py
 bench/selftest.py
 bench/private/
