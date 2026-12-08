@@ -271,6 +271,8 @@ class ChromeTarget(Target):
                                                            "one explicitly" if others else ""))
 
     def cid(self, pid):
+        if pid not in self.cids:
+            raise UserError(f"tab {pid} is gone (closed in Chrome, or taken out of the {cfg.GROUP} group); see `tabs`")
         return self.cids[pid]
 
     def head(self, pid):
@@ -439,6 +441,8 @@ class ChromeTarget(Target):
         self.new_tabs.clear()
         self.dl_lines = []
         out = self.guarded(cmd, fn, args, opts)
+        if self.gone_note:  # say so when the session's current tab vanished and another of its tabs took over
+            out = f"{self.gone_note}\n{out}" if out else self.gone_note
         extra = []
         new = [p for p in self.new_tabs if p in self.cids]
         for p in new:
@@ -517,12 +521,16 @@ class ChromeTarget(Target):
     def cmd_close(self, args, opts):
         self.sync()  # owners as of now, including other daemons' claims
         pids = self.close_targets(args, opts)
-        for pid in pids:
-            try:
-                self.ext("close", tabId=self.cid(pid))
-            except UserError:
-                pass
-            self._drop(pid)
+        self.closing = True
+        try:
+            for pid in pids:
+                try:
+                    self.ext("close", tabId=self.cid(pid))
+                except UserError:
+                    pass
+                self._drop(pid)
+        finally:
+            self.closing = False
         cur = self.pid_for({}, need=False)
         what = f"closed tab {pids[0]}" if len(pids) == 1 else f"closed {len(pids)} tab(s)" + (
             f" ({', '.join(map(str, pids))})" if pids else "")

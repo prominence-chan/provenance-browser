@@ -24,6 +24,22 @@ def fresh_modules(home):
     return cb
 
 
+_ENV, _MODS = {}, {}
+
+
+def setUpModule():  # what the other test modules imported, to put back afterwards
+    _ENV.update(os.environ)
+    _MODS.update({k: v for k, v in sys.modules.items() if k.startswith("provenance_browser")})
+
+
+def tearDownModule():  # put the environment and the modules other test modules imported back
+    os.environ.clear()
+    os.environ.update(_ENV)
+    for m in [m for m in sys.modules if m.startswith("provenance_browser")]:
+        del sys.modules[m]
+    sys.modules.update(_MODS)
+
+
 class FakeChrome:
     """Tabs of a fake Chrome: the agent group and the user's own tabs, and the ops the extension runs on them."""
 
@@ -391,6 +407,20 @@ class TabOwnership(unittest.TestCase):
         self.assertEqual(sorted(self.chrome.tabs), sorted([self.user_tab, self.dragged, self.t.cids[ta]]))
         self.assertIn("a.example/2", self.run_as("A", "text"))  # A never noticed
         self.assertEqual(self.run_as("B", "close", all=True), "closed 0 tab(s); this session has no tabs left")
+
+    def test_a_tab_closed_from_outside_is_reported(self):
+        ta = int(self.run_as("A", "open", "https://a.example/1").split()[1])
+        ta2 = int(self.run_as("A", "open", "https://a.example/2", **{"new-tab": True}).split()[1])
+        del self.chrome.tabs[self.t.cids[ta2]]  # the user (or a cleanup script) closes A's current tab
+        with self.assertRaisesRegex(self.cb.UserError, f"tab {ta2} is gone"):
+            self.run_as("A", "text")
+        out = self.run_as("A", "text")  # then it says where it is now instead of switching silently
+        self.assertIn(f"(your tab {ta2} was closed outside this session; now on your tab {ta})", out)
+        self.assertIn("a.example/1", out)
+        self.assertNotIn("closed outside", self.run_as("A", "text"))
+        self.assertNotIn("closed outside", self.run_as("A", "close"))  # closing it yourself isn't news
+        with self.assertRaisesRegex(self.cb.UserError, f"tab {ta} is gone|no tab {ta}"):
+            self.t.cid(ta)
 
     def test_popups_belong_to_the_opener_tabs_session(self):
         ta = int(self.run_as("A", "open", "https://a.example/1").split()[1])
