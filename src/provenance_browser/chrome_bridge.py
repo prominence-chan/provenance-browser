@@ -1,10 +1,10 @@
 """The user's own Chrome, through the companion extension: a stdlib websocket server on 127.0.0.1 that the
 extension connects to, a mutual HMAC challenge (the pairing token never crosses the socket), zero-paste pairing
 while `setup chrome` waits, and the ChromeTarget that runs commands only in the agent's own tab group."""
-import base64, hashlib, json, os, re, secrets, socket, struct, threading, time, urllib.parse
+import base64, contextlib, hashlib, json, os, re, secrets, socket, struct, threading, time, urllib.parse
 
 from . import config as cfg
-from .actions import PCT_RE, Target, covered_msg, key_events, refuse_sensitive, scroll_arg
+from .actions import PCT_RE, PerCall, Target, covered_msg, key_events, refuse_sensitive, scroll_arg
 from .pairing import hm, load_pair_window, read_pair, save_pair_window, write_pair
 from .util import UserError, check_files, clip, nohash, normalize_url
 from .vision import POINT_RE
@@ -84,17 +84,26 @@ OPENS_TABS = {"click", "press", "type", "select", "check", "uncheck", "eval", "d
               "open", "login", "back", "forward", "reload"}
 
 
+TAB_WAIT = 180  # longest a command waits for another command on the same tab to finish
+
+
 class ChromeTarget(Target):
+    """Commands on different tabs run at the same time (one daemon thread each): the target's state is guarded by
+    one lock that a command lets go of whenever it waits on Chrome (an extension round trip, a poll), and each tab
+    takes one command at a time, so calls sent together (other tabs, other agents) overlap instead of queueing."""
     kind = "chrome"
+    dl_lines = PerCall(list)
 
     def __init__(self, bridge):
         super().__init__()
         self.bridge = bridge
+        self.big = threading.Lock()
+        self.tab_locks = {}  # pid -> Lock held by the command working in that tab
+        self.dl_sinks = []   # the dl_lines of every running command (a finished download is told to each)
         self.ids, self.cids = {}, {}  # chrome tab id <-> short tab id
         self.next_id = 1
         self.openers = {}  # pid -> pid of the tab that opened it (newer extensions report it)
         self.saved = []
-        self.dl_lines = []
         self.urls = {}  # pid -> last known url
         self.frame_tree = {}  # pid -> {frameId: (parent frameId, url)} as of the last all-frames call
         self.hidden = {}  # pid -> (time, the tab is in the background) as last checked
@@ -176,10 +185,64 @@ class ChromeTarget(Target):
         except OSError:
             pass
 
+    # ---------------------------------------------------------------- running commands side by side
+    @contextlib.contextmanager
+    def turn(self):
+        c = self._call
+        if getattr(c, "depth", 0):
+            c.depth += 1
+            try:
+                yield
+            finally:
+                c.depth -= 1
+            return
+        self.big.acquire()
+        c.depth, c.tabs = 1, []
+        try:
+            yield
+        finally:
+            c.depth = 0
+            for lk in c.tabs:
+                lk.release()
+            c.tabs = []
+            self.big.release()
+
+    @contextlib.contextmanager
+    def unlocked(self):
+        """Let other commands run while this one waits on Chrome."""
+        if not getattr(self._call, "depth", 0):
+            yield
+            return
+        self.big.release()
+        try:
+            yield
+        finally:
+            self.big.acquire()
+
+    def nap(self, secs):
+        with self.unlocked():
+            time.sleep(secs)
+
+    def hold(self, pid):
+        """This command works in tab `pid`: wait for a command already working there to finish."""
+        c = self._call
+        if pid is None or not getattr(c, "depth", 0):
+            return
+        lk = self.tab_locks.setdefault(pid, threading.Lock())
+        if lk in c.tabs:
+            return
+        if not lk.acquire(blocking=False):
+            with self.unlocked():
+                ok = lk.acquire(timeout=TAB_WAIT)
+            if not ok:
+                raise UserError(f"tab {pid} is still busy with another command after {TAB_WAIT}s; try again")
+        c.tabs.append(lk)
+
     def ext(self, op, timeout=30, extra=None, **params):
         params = {k: v for k, v in {**params, **(extra or {})}.items() if v is not None}
         try:
-            result, events = self.bridge.call(op, params, timeout)
+            with self.unlocked():
+                result, events = self.bridge.call(op, params, timeout)
         except UserError as e:
             msg = str(e)
             if re.match(r"no tab \d+|tab \d+ isn't in the", msg) and "tabId" in params:
@@ -197,7 +260,8 @@ class ChromeTarget(Target):
                 self.openers[pid] = self.ids[op]
         for d in (events or {}).get("downloads", []):
             self.saved.append(d["filename"])
-            self.dl_lines.append(f"downloaded: {d['filename']} ({d.get('bytes', 0)} bytes)")
+            for sink in self.dl_sinks or [self.dl_lines]:
+                sink.append(f"downloaded: {d['filename']} ({d.get('bytes', 0)} bytes)")
         return result
 
     def _pid(self, cid, url=None):
@@ -244,6 +308,11 @@ class ChromeTarget(Target):
         return self.cids
 
     def pid_for(self, opts, need=True):
+        pid = self._pid_for(opts, need)
+        self.hold(pid)
+        return pid
+
+    def _pid_for(self, opts, need=True):
         tab = opts.get("tab")
         if tab is not None:
             try:
@@ -329,7 +398,7 @@ class ChromeTarget(Target):
     def wait_ms(self, pid, ms, opts):
         ms = min(ms, 120000)
         if opts.get("fixed"):
-            time.sleep(ms / 1000)
+            self.nap(ms / 1000)
             return f"waited {ms:g} ms"
         took = self.quiet(pid, cap=ms / 1000, hold=0.6)
         return (f"waited {took:.1f}s (page settled; a fixed wait is rarely needed: `wait text=...` waits for "
@@ -434,16 +503,24 @@ class ChromeTarget(Target):
         ev("mousePressed", *a, button="left", clickCount=1, buttons=1)
         for x, y in path:
             ev("mouseMoved", x, y, button="left", buttons=1)
-            time.sleep(0.015)
+            self.nap(0.015)
         ev("mouseReleased", *b, button="left", clickCount=1, buttons=0)
 
     def run(self, cmd, args, opts):
         fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
         if fn is None:
             raise UserError(f"unknown command {cmd!r} (run {cfg.PROG} with no args for usage)")
-        self.begin(opts)
-        self.new_tabs.clear()
-        self.dl_lines = []
+        with self.turn():
+            self.begin(opts)
+            self.new_tabs.clear()
+            self.dl_lines = sink = []
+            self.dl_sinks.append(sink)
+            try:
+                return self._run(cmd, fn, args, opts)
+            finally:
+                self.dl_sinks.remove(sink)
+
+    def _run(self, cmd, fn, args, opts):
         out = self.guarded(cmd, fn, args, opts)
         if self.gone_note:  # say so when the session's current tab vanished and another of its tabs took over
             out = f"{self.gone_note}\n{out}" if out else self.gone_note
@@ -461,6 +538,7 @@ class ChromeTarget(Target):
                     self.claim(p, o)
         new = [p for p in new if self.mine(p)]
         if new and cmd not in ("open", "tab", "login"):
+            self.hold(new[-1])
             self.set_current(new[-1])
             self.settle(new[-1], 5)
             extra.append("opened new tab → " + self.head(new[-1]))
@@ -487,6 +565,7 @@ class ChromeTarget(Target):
                      tabId=self.cid(pid) if pid else None, extra={"timeout": int(load * 1000)})
         fresh = t["id"] not in self.ids
         pid = self._pid(t["id"])
+        self.hold(pid)
         self.urls[pid] = t["url"]
         if fresh or pid not in self.owner and pid in self.new_tabs:
             self.claim(pid)
@@ -763,7 +842,7 @@ class ChromeTarget(Target):
             bad = [r for _, _, _, r in res if isinstance(r, dict) and r.get("error")]
             if bad:
                 raise UserError(f"bad selector {what!r}: {clip(bad[0]['error'], 200)}")
-            time.sleep(0.25)
+            self.nap(0.25)
         raise UserError(f"still not there after {t:g}s: {what}")
 
     def cmd_eval(self, args, opts):
@@ -825,7 +904,7 @@ class ChromeTarget(Target):
         self.cmd_click([target], {**opts, "quiet": True})
         end = time.time() + max(30.0, float(opts.get("timeout") or 0))
         while time.time() < end and not self.dl_lines:
-            time.sleep(0.5)
+            self.nap(0.5)
             self.ext("tab", tabId=self.cid(pid))  # replies carry finished downloads
         if not self.dl_lines:
             raise UserError("clicked, but no download finished in time (`downloads` lists what arrived)")

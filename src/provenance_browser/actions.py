@@ -1,7 +1,7 @@
 """Command logic shared by both targets (the user's Chrome and the private Playwright browser): observation
 (snapshot/find/text), ref resolution (refs, find=, text=, css, @x,y), actions that print only what changed,
 check/uncheck, drag, scroll --until, screenshots, logs, and batch parsing. Subclasses provide the primitives."""
-import base64, collections, json, os, re, shlex, time
+import base64, collections, contextlib, json, os, re, shlex, threading, time
 
 from . import config as cfg
 from .args import parse
@@ -111,29 +111,62 @@ QUIET_JS = r"""(() => { const w = window; let q = w.__pbQuiet;
   const b = document.body; return [q.n, document.readyState, b ? b.textContent.length : 0]; })()"""
 
 
+class PerCall:
+    """An attribute with one value per thread: what the current command is doing (its session, what it acted on, the
+    tabs it opened). The Chrome target runs commands for different tabs at the same time, one thread each, so these
+    can't be shared."""
+
+    def __init__(self, default):
+        self.default = default
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj._call.__dict__
+        if self.name not in d:
+            d[self.name] = self.default() if callable(self.default) else self.default
+        return d[self.name]
+
+    def __set__(self, obj, value):
+        obj._call.__dict__[self.name] = value
+
+
 class Target(VisionMixin):
     """Command logic shared by both targets. Subclasses provide the primitives at the top."""
     kind = "?"
+    session = PerCall("default")
+    gone_note = PerCall("")
+    new_tabs = PerCall(list)
+    extra = PerCall(list)
+    acted = PerCall(list)    # refs the current command acted on (for a crop around them)
+    last_at = PerCall(None)  # what the last @x,y landed on
+    unchanged = PerCall(False)
+    closing = PerCall(False)  # set while this session's own `close` runs
+
+    def turn(self):
+        """Hold the target for one command (the Chrome target lets commands on other tabs run meanwhile)."""
+        return contextlib.nullcontext()
+
+    def nap(self, secs):
+        """Sleep inside a command (polling a page); the Chrome target lets other commands run meanwhile."""
+        time.sleep(secs)
 
     def __init__(self):
+        self._call = threading.local()
         self.refs = {}      # (pid, ref) -> {"fkey", "local", "role", "name", "doc"}
         self.prefixes = {}  # pid -> {fkey: "f1"}
         self.views = {}     # pid -> {"url", "seen": {key: line}, "texts": [...]} = what the agent last saw
-        self.new_tabs = []
-        self.extra = []
         self.last_img = {}  # pid -> {"x0", "y0" (page css px of the image's top left), "s" (image px per css px), "url"}
         self.vis_seen = {}  # pid -> (doc, set of visual/unnamed keys already offered as a picture)
-        self.acted = []     # refs the current command acted on (for a crop around them)
-        self.last_at = None  # what the last @x,y landed on
         self.shots = collections.OrderedDict()  # "shot#3" -> (path, pid, last_img entry): pictures, fetched on demand
         self.shot_n = 0
-        self.unchanged = False
         # tab ownership: several agents share one daemon, each with its own current tab. A tab belongs to the
         # session that opened it (a popup to the owner of the tab that opened it); commands without --tab only use
         # the session's own tabs, and `close` only closes them. Tabs nobody here opened (the user's, or another
         # daemon's) are never picked implicitly and never closed.
-        self.session = "default"
-        self.gone_note = ""
         self.gone_cur = {}  # session -> its current tab that went away without it closing it
         self.owner = {}     # pid -> session that opened it
         self.cur = {}       # session -> its current pid
@@ -244,8 +277,6 @@ class Target(VisionMixin):
         if opener is not None:
             return self.owner.get(opener)
         return self.session
-
-    closing = False  # set while this session's own `close` runs
 
     def closable(self, pid):
         if not self.mine(pid):
@@ -401,7 +432,7 @@ class Target(VisionMixin):
                 return now - t0
             if now >= end:
                 return now - t0
-            time.sleep(0.1)
+            self.nap(0.1)
 
     def wait_busy(self, pid, secs=6.0):
         """Give a page that says it's still working ("Loading…", aria-busy, a progressbar) up to `secs` to finish, so
@@ -422,7 +453,7 @@ class Target(VisionMixin):
                     last, since = q, now
                 elif now - since >= 1.0:
                     return
-                time.sleep(0.3)
+                self.nap(0.3)
         except Exception:
             pass
 
@@ -433,7 +464,7 @@ class Target(VisionMixin):
         if href and nohash(href) != nohash(before_url) and nohash(self.url_of(pid)) == nohash(before_url):
             end = time.time() + 5  # a link click on a client-side router (GitHub/Turbo, SPAs) changes the url late
             while time.time() < end and nohash(self.url_of(pid)) == nohash(before_url):
-                time.sleep(0.2)
+                self.nap(0.2)
             self.settle(pid, 8)
         if pid in self.live_pids():
             self.quiet(pid, cap=2.5, hold=0.3)
@@ -828,7 +859,7 @@ class Target(VisionMixin):
                 self.press_ref(pid, fkey, ref)
             end = time.time() + 3
             while True:
-                time.sleep(0.15)
+                self.nap(0.15)
                 o = self.frame_call(pid, fkey, "comboOption", {"ref": ref, "text": want}) or {}
                 if o.get("ref") or time.time() > end:
                     break
@@ -849,7 +880,7 @@ class Target(VisionMixin):
         if o.get("disabled"):
             raise UserError(f'{desc}: option "{o["text"]}" is disabled')
         self.press_ref(pid, fkey, o["ref"])
-        time.sleep(0.1)
+        self.nap(0.1)
         self.acted = [self.frame_ref(pid, fkey, ref)]
         now = self.try_call(pid, fkey, "comboValue", ref)
         what = f'selected "{clip(o["text"], 60)}" in {desc}'
@@ -874,7 +905,7 @@ class Target(VisionMixin):
                     self.frame_call(pid, main, "scroll", {"ref": r["ref"]})
                     if r.get("text") and r["text"].lower() != text.strip().lower():
                         row = f' in "{clip(r["text"], 90)}"'
-                time.sleep(0.1)
+                self.nap(0.1)
                 return f'scrolled {where} {n}x until "{clip(text, 40)}": found{row}'
             # nothing changed after the last step: wait longer than the slowest reaction seen so far before giving up
             wait = 1500 if lag is None else min(1500, max(250, 3 * lag))

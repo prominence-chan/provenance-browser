@@ -3,10 +3,12 @@ private Playwright browser) warm, so separate CLI calls, MCP tool calls and Pyth
 element refs without cold starts.
 
 IPC: newline-delimited JSON over a Unix socket in the 0700 state folder (localhost TCP + token where Unix sockets
-aren't available). Connections may stay open for many requests (the MCP server keeps one); every command runs on the
-main thread in turn because Playwright's sync API isn't thread-safe. Exits after IDLE seconds without commands
-unless the extension is connected."""
-import json, os, secrets, select, signal, socket, sys, time, traceback
+aren't available). Connections may stay open for many requests (the MCP server keeps one); each connection has its
+own thread. Commands for the user's Chrome run right there, side by side (one at a time per tab, see ChromeTarget),
+so calls an agent sends together, or several agents' calls, don't queue behind each other. Everything else (the
+private Playwright browser, whose sync API is bound to one thread, and daemon housekeeping) runs on the main thread
+in turn. Exits after IDLE seconds without commands unless the extension is connected."""
+import json, os, queue, secrets, signal, socket, sys, threading, time, traceback
 
 from . import config as cfg
 from .actions import READS, join_text_target, parse_steps
@@ -15,6 +17,7 @@ from .pairing import pair_label, save_pair_window
 from .util import UserError, cap_out, clip
 
 QUIET = {"ping", "ext_status"}  # don't count as activity for the idle timer
+HUB_CMDS = {"status", "ext_reset", "pair_open", "pair_close", "own_close", "stop"}
 
 
 class Hub:
@@ -84,9 +87,10 @@ class Hub:
         lines = []
         if self.bridge and self.bridge.connected():
             try:
-                self.chrome.begin(opts)
-                note = self.bridge.shared_note()
-                lines.append(self.chrome.cmd_status([], opts) + (f" ({note})" if note else ""))
+                with self.chrome.turn():
+                    self.chrome.begin(opts)
+                    note = self.bridge.shared_note()
+                    lines.append(self.chrome.cmd_status([], opts) + (f" ({note})" if note else ""))
             except UserError as e:
                 lines.append(f"chrome extension: {e}")
         else:
@@ -104,6 +108,18 @@ class Hub:
         default = "chrome" if self.bridge and self.bridge.connected() else "own"
         lines.append(f"default target: {default} (--target chrome|own to choose)")
         return "\n".join(lines)
+
+    def lane(self, cmd, opts):
+        """Where a command runs: "now" (no browser state), "chrome" (its own thread, beside others) or "main" (the
+        main thread, in turn: the Playwright browser and daemon housekeeping)."""
+        if cmd in ("ping", "ext_status"):
+            return "now"
+        if cmd in HUB_CMDS or not self.bridge or opts.get("cdp") or opts.get("headed") or opts.get("headless"):
+            return "main"
+        t = (opts.get("target") or "auto").lower()
+        if t == "chrome" or (t == "auto" and self.bridge.connected()):
+            return "chrome"
+        return "main"
 
     def run(self, cmd, args, opts):
         if cmd == "ping":
@@ -140,9 +156,10 @@ class Hub:
             return "closed"
         args = join_text_target(cmd, args)
         target = self.login_target(opts) if cmd == "login" else self.pick(opts)
-        if cmd == "batch":
-            return self.batch(target, args, opts)
-        return target.run(cmd, args, opts)
+        with target.turn():  # a batch keeps its tabs to itself until its last step
+            if cmd == "batch":
+                return self.batch(target, args, opts)
+            return target.run(cmd, args, opts)
 
     def batch(self, target, args, opts):
         steps = parse_steps(args, opts)
@@ -224,8 +241,9 @@ def write_state(d):
     os.replace(tmp, cfg.STATE)
 
 
-def handle(hub, token, raw):
-    """One request line -> (response dict, stop?)."""
+def handle(hub, token, raw, on_main=None):
+    """One request line -> (response dict, stop?). on_main(fn) runs fn on the main thread and returns its result
+    (the daemon's connection threads pass it; called without it, everything runs right here)."""
     try:
         req = json.loads(raw)
     except ValueError:
@@ -240,16 +258,24 @@ def handle(hub, token, raw):
     cmd = req.get("cmd", "")
     if cmd == "stop":
         return {"ok": True, "out": "stopped"}, True
+    args, opts = req.get("args") or [], req.get("opts") or {}
     t0 = time.perf_counter()
-    try:
-        out, ok = cap_out(hub.run(cmd, req.get("args") or [], req.get("opts") or {})), True
-    except UserError as e:
-        out, ok = str(e), False
-    except SystemExit as e:  # never let a stray exit take the daemon down
-        out, ok = f"error: {e}", False
-    except Exception as e:
-        out, ok = f"{type(e).__name__}: {clip(str(e).strip(), 800)}", False
-        traceback.print_exc()
+    lane = hub.lane(cmd, opts) if on_main else "now"
+    if lane == "chrome" and (opts.get("target") or "auto").lower() == "auto":
+        opts = {**opts, "target": "chrome"}  # never start the Playwright browser off the main thread
+
+    def work():
+        try:
+            return cap_out(hub.run(cmd, args, opts)), True
+        except UserError as e:
+            return str(e), False
+        except SystemExit as e:  # never let a stray exit take the daemon down
+            return f"error: {e}", False
+        except Exception as e:
+            traceback.print_exc()
+            return f"{type(e).__name__}: {clip(str(e).strip(), 800)}", False
+
+    out, ok = on_main(work) if lane == "main" else work()
     res = {"ok": ok, "out": out, "ms": round((time.perf_counter() - t0) * 1000, 1)}
     b = hub.bridge
     if b and not b.connected() and time.time() - b.knocked < 120:
@@ -266,80 +292,109 @@ def serve(mode, cdp, idle, ext_port):
     token = secrets.token_hex(16)
     hub = Hub(mode, cdp, ext_port)
     lsock, addr = listen()
-    conns = {}  # client socket -> unread bytes
-    last, stop = time.time(), [False]
+    lsock.settimeout(1.0)
+    jobs = queue.Queue()  # (fn, result box, done event): work for the main thread
+    st = {"last": time.time(), "stop": False, "busy": 0}
+    st_lock = threading.Lock()
+    conns = set()
     write_state({"pid": os.getpid(), **addr, "token": token, "mode": mode, "cdp": cdp, "ext_port": ext_port,
                  "v": cfg.PROTO, "code": cfg.code_stamp(), "started": time.time(), "python": sys.executable,
                  "pkg": cfg.PKG_DIR, "version": __version__})
-    signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__(0, True))
+
+    def halt(*_):
+        st["stop"] = True
+        jobs.put(None)  # wake the main loop
+    signal.signal(signal.SIGTERM, halt)
     ext = (f"extension bridge 127.0.0.1:{ext_port}" + (
         f" {hub.bridge.shared_note()}" if hub.bridge.mode == "relay" else
         f" FAILED: {hub.bridge.error}" if hub.bridge.error else "") if hub.bridge else "extension bridge off")
     where = addr.get("sock") or f"127.0.0.1:{addr.get('port')}"
     print(f"browser daemon up on {where} mode={mode} cdp={cdp}; {ext}", flush=True)
 
-    def drop(c):
-        conns.pop(c, None)
-        try:
-            c.close()
-        except OSError:
-            pass
+    def on_main(fn):
+        box, done = [], threading.Event()
+        jobs.put((fn, box, done))
+        done.wait()
+        return box[0]
 
-    why = "stop"
-    try:
-        while not stop[0]:
-            try:
-                ready, _, _ = select.select([lsock, *conns], [], [], 1.0)
-            except (InterruptedError, ValueError):
-                ready = []
-            for s in ready:
-                if s is lsock:
-                    try:
-                        c, _ = lsock.accept()
-                    except OSError:
-                        continue
-                    c.setblocking(False)
-                    conns[c] = bytearray()
-                    continue
-                try:
-                    chunk = s.recv(1 << 20)
-                except (BlockingIOError, InterruptedError):
-                    continue
-                except OSError:
-                    chunk = b""
+    def client(c):
+        """One connection: its requests in order, each answered before the next is read."""
+        buf = bytearray()
+        try:
+            while not st["stop"]:
+                c.settimeout(None)
+                chunk = c.recv(1 << 20)
                 if not chunk:
-                    drop(s)
-                    continue
-                buf = conns[s]
+                    return
                 buf += chunk
                 if len(buf) > 64 * 1024 * 1024:
-                    drop(s)
-                    continue
-                while s in conns and b"\n" in buf:
+                    return
+                while b"\n" in buf and not st["stop"]:
                     line, _, rest = bytes(buf).partition(b"\n")
-                    buf = conns[s] = bytearray(rest)
+                    buf = bytearray(rest)
                     quiet = False
                     try:
                         quiet = json.loads(line).get("cmd") in QUIET
                     except (ValueError, AttributeError):
                         pass
-                    if not quiet:
-                        last = time.time()
-                    res, quit_ = handle(hub, token, line)
-                    if not quiet:
-                        last = time.time()
+                    with st_lock:
+                        st["busy"] += 1
+                        if not quiet:
+                            st["last"] = time.time()
                     try:
-                        s.setblocking(True)
-                        s.settimeout(30)
-                        s.sendall(json.dumps(res).encode() + b"\n")
-                        s.setblocking(False)
-                    except OSError:
-                        drop(s)
+                        res, quit_ = handle(hub, token, line, on_main)
+                    finally:
+                        with st_lock:
+                            st["busy"] -= 1
+                            if not quiet:
+                                st["last"] = time.time()
+                    c.settimeout(30)
+                    c.sendall(json.dumps(res).encode() + b"\n")
                     if quit_:
-                        stop[0] = True
+                        halt()
+        except OSError:
+            pass
+        finally:
+            conns.discard(c)
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def accept():
+        while not st["stop"]:
+            try:
+                c, _ = lsock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                if st["stop"]:
+                    return
+                time.sleep(0.05)
+                continue
+            conns.add(c)
+            threading.Thread(target=client, args=(c,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    why = "stop"
+    try:
+        while not st["stop"]:
+            try:
+                job = jobs.get(timeout=1.0)
+            except queue.Empty:
+                job = None
+            if job is not None:
+                fn, box, done = job
+                try:
+                    box.append(fn())
+                except BaseException as e:  # noqa: BLE001 (work() catches its own; this keeps the loop alive)
+                    box.append((f"{type(e).__name__}: {e}", False))
+                finally:
+                    done.set()
             now = time.time()
             # only the daemon that owns the extension port stays up for it; daemons relaying through it idle out
             connected = bool(hub.bridge and hub.bridge.connected() and hub.bridge.mode == "owner")
+            last = st["last"]
             if hub.own is not None and hub.own.closed:
                 hub.own = None
                 if not connected:
@@ -347,10 +402,12 @@ def serve(mode, cdp, idle, ext_port):
                     break
             if hub.own is not None and now - max(hub.own_last, last if not connected else 0) > idle:
                 hub.close_own()
-            if now - last > idle and not connected and not (hub.bridge and hub.bridge.pairing_open()):
+            if (now - last > idle and not st["busy"] and not connected
+                    and not (hub.bridge and hub.bridge.pairing_open())):
                 why = "idle"
                 break
     finally:
+        st["stop"] = True
         print(f"browser daemon exiting ({why})", flush=True)
         try:
             with open(cfg.STATE) as f:
@@ -361,7 +418,10 @@ def serve(mode, cdp, idle, ext_port):
         except (OSError, ValueError):
             pass
         for c in list(conns):
-            drop(c)
+            try:
+                c.close()
+            except OSError:
+                pass
         lsock.close()
         if hub.bridge:
             hub.bridge.close()

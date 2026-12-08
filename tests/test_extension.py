@@ -264,6 +264,59 @@ class ChromeExtension(unittest.TestCase):
         out = self.b("scroll", "--until", "Person 900", "--timeout", "90")
         self.assertIn('until "Person 900": found', out)
 
+    def test_12_calls_sent_together_run_together(self):
+        """Calls an agent sends in one turn (separate CLI processes, or MCP tool calls on one server) on different
+        tabs overlap; two on the same tab take turns."""
+        a = re.search(r"tab (\d+)", self.b("open", self.base + "/index.html", "--new-tab")).group(1)
+        b = re.search(r"tab (\d+)", self.b("open", self.base + "/second.html", "--new-tab")).group(1)
+        slow = "new Promise(r => setTimeout(() => r(location.pathname), 1500))"
+
+        def together(*calls):
+            out, ths = [None] * len(calls), []
+            for i, c in enumerate(calls):
+                ths.append(threading.Thread(target=lambda i=i, c=c: out.__setitem__(i, self.b(*c))))
+            t0 = time.time()
+            for th in ths:
+                th.start()
+            for th in ths:
+                th.join()
+            return time.time() - t0, out
+
+        secs, out = together(("eval", slow, "--tab", a), ("eval", slow, "--tab", b))
+        self.assertEqual([o.strip() for o in out], ["/index.html", "/second.html"])
+        self.assertLess(secs, 2.7, "two tabs' evals didn't overlap")
+        secs, out = together(("eval", slow, "--tab", a), ("eval", slow, "--tab", a))
+        self.assertGreater(secs, 2.9, "two evals on one tab overlapped")
+        # actions with diffs, side by side
+        snap_a = self.b("snapshot", "--tab", a)
+        secs, out = together(("click", self.ref(snap_a, 'button "Click me"'), "--tab", a),
+                             ("text", "--tab", b), ("find", "Search", "--tab", a))
+        self.assertIn("+ text: clicked!", out[0])
+        self.assertIn("You made it", out[1])
+        # MCP: tool calls written back to back are answered as each finishes
+        p = subprocess.Popen([sys.executable, *TOOL, "mcp"], env=self.env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True)
+        try:
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}) + "\n")
+            p.stdin.flush()
+            p.stdout.readline()
+            t0 = time.time()
+            for i, tab in ((1, a), (2, b)):
+                p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
+                    "name": "browser", "arguments": {"cmd": f"--target chrome --tab {tab} eval '{slow}'"}}}) + "\n")
+            p.stdin.flush()
+            got = {}
+            for _ in range(2):
+                r = json.loads(p.stdout.readline())
+                got[r["id"]] = r["result"]["content"][0]["text"].strip()
+            self.assertLess(time.time() - t0, 2.7, "MCP calls didn't overlap")
+            self.assertEqual(got, {1: "/index.html", 2: "/second.html"})
+        finally:
+            p.stdin.close()
+            p.wait(30)
+        self.b("close", a)
+        self.b("close", b)
+
 
 def ws_frame(obj):
     """A masked client->server websocket text frame."""
