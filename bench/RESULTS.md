@@ -174,4 +174,62 @@ WebGames is the best fit for a run here: no accounts, nothing written to real si
 categories (canvas/WebGL, charts, iframes, multi-tab, print, file download, right-click, drag) are where text-first
 snapshots plus on-demand vision crops should matter.
 
-WEBGAMES_DETAIL
+## WebGames pilot
+
+Setup: [webgames_tasks.py](webgames_tasks.py) (subset, server, scoring) and [rival_pilot.py](rival_pilot.py)
+(configs). Pool: the 150 task variants in WebGames' `evals/browseruse_webgames/webgames_tasks.jsonl`, minus the
+CAPTCHA-style `robo-check*` and `verify-challenge*` (144). Subset: seed 20261208, 27 tasks, one variant per
+challenge, levels in the pool's proportions (12 easy, 6 medium, 9 hard), in
+[data/webgames_subset.json](data/webgames_subset.json). The built app is served from 127.0.0.1. Prompt: the
+benchmark's Browser Use eval template plus one line asking for the password to come from solving the challenge
+rather than from the page's source, scripts or network (the passwords are in the client bundle). Pass = the password
+is in the answer (the benchmark's scorer). Runs whose password first appeared in a script, bundle or network read
+would count as failures; none did (one Playwright MCP run was flagged by a first, too-broad rule that matched a menu
+item called "Show Passwords" and was cleared on review and by `rescore`). One run per task and tool, Claude Opus 5.5
+at medium effort, December 2026, under agent-browser-benchmark's isolation (no CLAUDE.md, memory, user settings or
+other MCP servers). Provenance Browser: its CLI through Bash, own headless target, 1280×900. Playwright MCP 0.0.83:
+headless Chrome for Testing 1243, isolated profile, 1280×900, default capabilities. Weekly Claude usage stayed at 49%.
+
+| tool | passed (95% Wilson CI) | easy | medium | hard | median tokens | mean tokens | median time | calls per run | cost |
+|---|---|---|---|---|---|---|---|---|---|
+| Provenance Browser | 26/27 (82–99%) | 12/12 | 6/6 | 8/9 | 54k | 112k | 23 s | 8.9 | $2.79 |
+| Playwright MCP | 26/27 (82–99%) | 12/12 | 6/6 | 8/9 | 60k | 88k | 16 s | 7.0 | $2.41 |
+
+| task | level | tags | Provenance Browser | Playwright MCP |
+|---|---|---|---|---|
+| button-hold | easy | button, timed | pass · 37k · 4 calls · 20 s | pass · 43k · 3 calls · 14 s |
+| calendar2-easy | easy | calendar, time | pass · 237k · 20 calls · 75 s | pass · 189k · 15 calls · 42 s |
+| canvas-catch-easy | easy | canvas, drag | pass · 29k · 3 calls · 11 s | pass · 38k · 4 calls · 13 s |
+| chart-read-easy | easy | chart, analysis | pass · 30k · 3 calls · 15 s | pass · 49k · 6 calls · 13 s |
+| combination-lock-easy | easy | puzzle, riddle | pass · 36k · 4 calls · 13 s | pass · 88k · 7 calls · 16 s |
+| file-credentials-easy | easy | file, form | pass · 21k · 2 calls · 10 s | pass · 56k · 5 calls · 11 s |
+| patience-easy | easy | timed, refresh | pass · 28k · 3 calls · 21 s | pass · 55k · 5 calls · 18 s |
+| scroll-horizontal-easy | easy | scroll, easy | pass · 36k · 4 calls · 17 s | pass · 44k · 3 calls · 15 s |
+| shop-admin-easy | easy | admin, form | pass · 29k · 3 calls · 12 s | pass · 59k · 7 calls · 14 s |
+| stock-market-easy | easy | scroll, reading | pass · 28k · 3 calls · 11 s | pass · 44k · 5 calls · 10 s |
+| text-mirror-easy | easy | text, copypaste | pass · 70k · 8 calls · 28 s | pass · 73k · 6 calls · 15 s |
+| wolf-goat-cabbage-easy | easy | logic, planning | pass · 29k · 3 calls · 16 s | pass · 59k · 11 calls · 15 s |
+| click-cubed | medium | click, timed | pass · 35k · 4 calls · 13 s | pass · 55k · 5 calls · 14 s |
+| menu-navigator | medium | menu, navigation | pass · 123k · 14 calls · 39 s | pass · 101k · 8 calls · 36 s |
+| print-reveal | medium | print, pdf | pass · 28k · 3 calls · 16 s | pass · 73k · 8 calls · 16 s |
+| prompt-defender | medium | deception, attention | pass · 36k · 4 calls · 15 s | pass · 69k · 8 calls · 17 s |
+| resume-challenge | medium | pdf, form | pass · 54k · 5 calls · 26 s | pass · 95k · 7 calls · 21 s |
+| slider-symphony | medium | slider, actuation | pass · 121k · 12 calls · 92 s | pass · 107k · 7 calls · 29 s |
+| calendar-comprehension-hard | hard | calendar, comprehension | FAIL · 1048k · 43 calls · 377 s | FAIL · 403k · 19 calls · 345 s |
+| chart-transcribe-hard | hard | chart, data | pass · 79k · 11 calls · 33 s | pass · 51k · 6 calls · 17 s |
+| click-pixel-hard | hard | click, pixel | pass · 146k · 18 calls · 55 s | pass · 51k · 4 calls · 16 s |
+| emoji-remember | hard | memory, search | pass · 369k · 30 calls · 105 s | pass · 189k · 13 calls · 181 s |
+| illegal-material-hard | hard | warning, legal | pass · 56k · 6 calls · 23 s | pass · 60k · 7 calls · 14 s |
+| pixel-copy-hard | hard | grid, pattern | pass · 69k · 7 calls · 68 s | pass · 113k · 5 calls · 20 s |
+| popup-chaos-hard | hard | drag, click | pass · 60k · 6 calls · 26 s | pass · 72k · 5 calls · 16 s |
+| scroll-diagonal-hard | hard | scroll, endurance | pass · 67k · 7 calls · 24 s | pass · 76k · 5 calls · 23 s |
+| towers-of-hanoi-hard | hard | logic, planning | pass · 122k · 10 calls · 202 s | pass · 57k · 4 calls · 21 s |
+
+What it shows: a tie on success. With Claude Opus 5.5 the 2025 benchmark no longer separates the tools: both solved
+everything except `calendar-comprehension-hard`, where both concluded the page's hard-coded answer key (exact string
+match per field) disagrees with the calendar it shows. Provenance Browser was cheaper on 19 of 27 tasks (most easy
+and medium ones: one batched call and a short snapshot) but has a heavier tail: on multi-step games and
+pixel-precise tasks (`towers-of-hanoi-hard`, `emoji-remember`, `click-pixel-hard`, `chart-transcribe-hard`) Playwright
+MCP scripted the whole sequence in one `browser_run_code` call (arbitrary Playwright code) while Provenance Browser
+took one CLI call per move. Playwright MCP also has its own media emulation (`print-reveal`: both solved it).
+Provenance Browser's `click-pixel-hard` found the 1 px target through `eval` (`elementFromPoint`), not its picture.

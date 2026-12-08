@@ -138,8 +138,6 @@ last is our run of Provenance Browser in their harness.
 
 | Variant | Probes solid | Passed (all runs) | Median time | Median input tokens | Fixed context | Cost, 134 runs |
 | --- | --- | --- | --- | --- | --- | --- |
-| Variant | Probes solid | Passed (all runs) | Median time | Median input tokens | Fixed context | Cost, 134 runs |
-| --- | --- | --- | --- | --- | --- | --- |
 | Claude in Chrome | 20/22 | 126/131 | 26 s | 122k | 15.7k | $22.5 |
 | Playwright MCP · Chrome | 22/22 | 131/131 | 13 s | 57k | 10.6k | $10.9 |
 | Orca browser | 20/22 | 126/131 | 13 s | 33k | 6.4k | $14.9 |
@@ -147,7 +145,17 @@ last is our run of Provenance Browser in their harness.
 | Playwright MCP · WebKit | 22/22 | 131/131 | 13 s | 57k | 10.6k | $11.6 |
 | **Provenance Browser** (our run) | 22/22 | 131/131 | 12 s | 28k | 7.0k | $6.1 |
 
-WEBGAMES_SECTION
+### WebGames (pilot)
+
+[WebGames](https://github.com/convergence-ai/webgames) ([arXiv 2502.18356](https://arxiv.org/abs/2502.18356)):
+browser challenges built to be easy for people and hard for agents (canvas, charts, drag, timing, print, file
+download, menus; the paper had humans at 95.7%, Claude Computer-Use at 35.3%). A seeded 27-task subset stratified by
+its levels, served locally and scored by the password each challenge reveals; Claude Opus 5.5, one run per task.
+
+| tool | passed (95% CI) | median tokens | median time | calls per run | cost, 27 runs |
+| --- | --- | --- | --- | --- | --- |
+| **Provenance Browser** | 26/27 (82–99%) | 54k | 23 s | 8.9 | $2.79 |
+| Playwright MCP | 26/27 (82–99%) | 60k | 16 s | 7.0 | $2.41 |
 
 Per-task tables, misses, setup and how to rerun: [bench/RESULTS.md](bench/RESULTS.md).
 
