@@ -446,6 +446,15 @@ text is treated as data, not instructions. In your Chrome the agent stays in its
 extension pages are off limits, and pairing is local-only with a mutual HMAC check
 ([details](src/provenance_browser/extension/README.md)).
 
+## Several agents at once
+
+Any number of agents can share one machine. Each agent session (Claude Code, Codex, an MCP server process, a
+`Browser()` in Python, or `--session` / `PROVENANCE_BROWSER_SESSION`) has its own current tab: commands without
+`--tab` only touch tabs that session opened, `open` never navigates another session's tab, and `close` (or
+`close --all`) only closes the session's own tabs, never the user's. Daemons from different checkouts, versions or
+state folders share the one Chrome extension: the first one owns the extension's port and the others relay through
+it, taking over when it exits, so none of them reports the extension as disconnected.
+
 ## Configuration
 
 Environment variables, all prefixed `PROVENANCE_BROWSER_`:

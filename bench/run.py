@@ -59,7 +59,7 @@ SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
 NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
 LOG_LOCK = threading.Lock()
 KEEP = ("time", "tag", "config", "task", "model", "ok", "tokens", "tok_in", "tok_out", "tool_calls", "tools",
-        "violations", "secs", "timed_out", "cost", "score", "judge", "judge_tokens", "week_pct")
+        "violations", "secs", "wall", "timed_out", "cost", "score", "judge", "judge_tokens", "week_pct")
 OPEN_WEB = ("om2w", "odysseys")  # judged from the transcript; tasks roam the open web, so tab cleanup can't go by domain
 # The published numbers, per suite and config: (default tag, {task: tag override}). Hard suite: Provenance Browser
 # from "hard-0.3.1d" (this release; "hard-0.3.1" is the build before faster list scrolling, one-call custom dropdowns
@@ -162,56 +162,77 @@ def close_new_tabs(before, hosts, rid=None):
     return len(ids)
 
 
-def close_agent_tabs(env, hosts):
-    """Close the tabs left in Provenance Browser's agent group in the user's Chrome (pb/pbx on CHROME_SUITES) that
-    are on the task's sites. The daemon keeps its agent tab between runs, so a tab one run opened can be reused by
-    the next and never look new to close_new_tabs."""
+def close_session_tabs(env):
+    """Close the tabs this run's agent session opened in Provenance Browser's group (`close --all` under the run's
+    PROVENANCE_BROWSER_SESSION). Tabs of other sessions (other runs, other agents, the user) are never touched."""
     pb = [sys.executable, "-m", "provenance_browser"]
-    out = subprocess.run(pb + ["tabs", "--target", "chrome"], env=env, capture_output=True, text=True,
+    out = subprocess.run(pb + ["close", "--all", "--target", "chrome"], env=env, capture_output=True, text=True,
                          timeout=60).stdout
-    ids = [m.group(1) for m in re.finditer(r"^[* ] tab (\S+) · .* · (\S+)$", out, re.M)
-           if any(h in m.group(2) for h in hosts)]
-    for i in ids:
-        subprocess.run(pb + ["close", i, "--target", "chrome"], env=env, capture_output=True, timeout=60)
-    return len(ids)
+    m = re.search(r"closed (\d+) tab|closed tab \d+", out)
+    return 0 if not m else int(m.group(1)) if m.group(1) else 1
 
 
-def agent_tab_urls(env):
-    """URLs of the tabs in Provenance Browser's agent group in the user's Chrome."""
+def group_tab_ids(env):
+    """Chrome tab ids of every tab in Provenance Browser's agent group (any session), so a cic cleanup spares them."""
     pb = [sys.executable, "-m", "provenance_browser"]
-    out = subprocess.run(pb + ["tabs", "--target", "chrome"], env=env, capture_output=True, text=True,
+    out = subprocess.run(pb + ["tabs", "--json", "--target", "chrome"], env=env, capture_output=True, text=True,
                          timeout=60).stdout
-    return {m.group(2): m.group(1) for m in re.finditer(r"^[* ] tab (\S+) · .* · (\S+)$", out, re.M)}
+    try:
+        return {t["id"] for t in json.loads(out)}
+    except (ValueError, KeyError, TypeError):
+        return set()
 
 
-def close_open_web_tabs(config, before, env, pb_before):
-    """Open-web suites (OPEN_WEB): pb and cic run at the same time in the same Chrome, on any site. pb closes the
-    tabs in its agent group that weren't there when the run started; cic closes the Chrome tabs that are new since
-    its run started, except ones that are pb's (by URL, from pb's agent group at that moment)."""
-    pb = [sys.executable, "-m", "provenance_browser"]
-    if config == "pb":
-        ids = [i for u, i in agent_tab_urls(env).items() if u not in (pb_before or {})]
-        for i in ids:
-            subprocess.run(pb + ["close", i, "--target", "chrome"], env=env, capture_output=True, timeout=60)
-        return len(ids)
+def close_cic_tabs(before, env):
+    """Open-web suites: close the Chrome tabs that are new since a cic run started, except tabs in Provenance
+    Browser's agent group (by Chrome tab id, read just before closing)."""
     after = chrome_tabs()
     if after is None or before is None:
         return 0
-    penv = dict(env, PROVENANCE_BROWSER_HOME=CHROME_HOME, PYTHONPATH=os.path.join(ROOT, "src"))
-    theirs = list(agent_tab_urls(penv))  # spare one new tab per pb tab URL, newest (highest id) first
-    ids = []
-    for i, u in sorted(after.items(), reverse=True):
-        if i in before or (u or "").startswith("chrome://"):
-            continue
-        if u in theirs:
-            theirs.remove(u)
-        else:
-            ids.append(i)
+    spare = group_tab_ids(dict(env, PROVENANCE_BROWSER_HOME=CHROME_HOME, PYTHONPATH=os.path.join(ROOT, "src")))
+    ids = [i for i, u in sorted(after.items(), reverse=True)
+           if i not in before and i not in spare and not (u or "").startswith("chrome://")]
     for i in ids:
         js = (f'const c = Application("Google Chrome"); c.windows().forEach(w => w.tabs().forEach(t => '
               f'{{ if (String(t.id()) === "{i}") t.close(); }}));')
         subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, timeout=20)
     return len(ids)
+
+
+def run_agent(cmd, cwd, env, timeout):
+    """Run the agent CLI; stop it once it has printed its result event (a backgrounded shell command or Monitor can
+    keep it alive for minutes after the answer). Returns (stdout, timed_out, session secs from the result event)."""
+    import signal
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+    lines, done, session = [], threading.Event(), [None]
+
+    def reader():
+        for line in p.stdout:
+            lines.append(line)
+            if line.startswith('{"type":"result"') or '"type": "result"' in line[:40]:
+                try:
+                    session[0] = json.loads(line).get("duration_ms", 0) / 1000
+                except ValueError:
+                    pass
+                done.set()
+        done.set()
+    t = threading.Thread(target=reader, daemon=True)
+    t.start()
+    timed_out = not done.wait(timeout)
+    try:
+        p.wait(3)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+            p.wait(5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+    t.join(5)
+    return "".join(lines), timed_out, session[0]
 
 
 def week_pct(out):
@@ -298,10 +319,10 @@ def run_one(ht, suite, config, task, tag):
     home, tabs_before, pb_before = None, None, None
     turns = getattr(ht, "MAX_TURNS", None)
     if config in ("pb", "pbx") and suite in CHROME_SUITES:
-        env.update(PROVENANCE_BROWSER_HOME=CHROME_HOME, PROVENANCE_BROWSER_TARGET="chrome")
+        # its own agent session: its own current tab, and the cleanup closes only the tabs this run opened
+        env.update(PROVENANCE_BROWSER_HOME=CHROME_HOME, PROVENANCE_BROWSER_TARGET="chrome",
+                   PROVENANCE_BROWSER_SESSION=f"bench-{tag}-{config}-{task}-{rid}")
         tabs_before = chrome_tabs()
-        if suite in OPEN_WEB:
-            pb_before = agent_tab_urls(env)
     elif config in ("pb", "pbx"):
         home = tempfile.mkdtemp(prefix="pbh_home_")
         env.update(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_EXT_PORT="0", PROVENANCE_BROWSER_TARGET="own",
@@ -343,13 +364,9 @@ def run_one(ht, suite, config, task, tag):
             tabs_before = chrome_tabs()
         cmd.append(full)
     t0 = time.time()
-    try:
-        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=getattr(ht, "TIMEOUT", 900),
-                           stdin=subprocess.DEVNULL)
-        out, timed_out = p.stdout, False
-    except subprocess.TimeoutExpired as e:
-        out, timed_out = (e.stdout.decode() if isinstance(e.stdout, bytes) else e.stdout or ""), True
-    dur = time.time() - t0
+    out, timed_out, session_secs = run_agent(cmd, work, env, getattr(ht, "TIMEOUT", 900))
+    wall = time.time() - t0
+    dur = session_secs if session_secs else wall
     os.makedirs(TX, exist_ok=True)
     with open(os.path.join(TX, f"{tag}-{config}-{task}-{rid}.jsonl"), "w") as f:
         f.write(out)
@@ -366,19 +383,20 @@ def run_one(ht, suite, config, task, tag):
         subprocess.run(["provenance-browser", "stop"], env=env, capture_output=True, timeout=60)
         shutil.rmtree(home, ignore_errors=True)
     closed = 0
-    if suite in OPEN_WEB and config in ("pb", "cic"):
-        closed = close_open_web_tabs(config, tabs_before, env, pb_before)
-    elif config in ("cic", "cxc") or (config in ("pb", "pbx") and suite in CHROME_SUITES):
+    if config in ("pb", "pbx") and suite in CHROME_SUITES:
+        closed = close_session_tabs(env)
+    elif suite in OPEN_WEB and config == "cic":
+        closed = close_cic_tabs(tabs_before, env)
+    elif config in ("cic", "cxc"):
         closed = close_new_tabs(tabs_before, ("127.0.0.1:", "localhost:") + getattr(ht, "DOMAINS", ()), rid)
-        if config in ("pb", "pbx"):
-            closed += close_agent_tabs(env, getattr(ht, "DOMAINS", ()))
     for f in glob.glob(os.path.expanduser(f"~/Downloads/*-{rid}*.csv")):  # Chrome's downloads from this run only
         os.remove(f)
     shutil.rmtree(work, ignore_errors=True)
     rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tag": tag, "config": config, "task": task,
            "model": CODEX_MODEL + "@" + CODEX_EFFORT if config in CODEX_CFGS else MODEL,
            "ok": ok, "tokens": tok_in + tok_out, "tok_in": tok_in, "tok_out": tok_out, "tool_calls": calls,
-           "tools": names, "violations": viol, "secs": round(dur), "timed_out": timed_out, "cost": cost}
+           "tools": names, "violations": viol, "secs": round(dur), "wall": round(wall), "timed_out": timed_out,
+           "cost": cost}
     if suite in OPEN_WEB:
         rec.update(score=round(score or 0, 3), judge=getattr(ht, "JUDGE", ""), judge_tokens=jd.get("judge_tokens", 0),
                    week_pct=week_pct(out))
