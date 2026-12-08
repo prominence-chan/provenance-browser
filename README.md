@@ -91,13 +91,11 @@ with Browser(target="own") as b:
 
 ## Benchmarks
 
-Head-to-head against each agent's own Chrome tool, in two pairs: Claude Code with Claude Opus 5.5 (`claude -p`)
-against Claude in Chrome, and Codex CLI with GPT-6.2-Sol at medium reasoning (`codex exec`, the Codex default on the
-test machine) against Codex in Chrome. Within a pair it's the same model, same prompts, fresh state every run.
-Pass/fail is decided by what the page actually recorded (public sites: by a checker on the answer), not by the
-agent's own claim.
-
-The banner up top pools public sites and the capability gate into one "regular gate" row. Every suite on its own:
+Head-to-head against each agent's own Chrome tool: Claude Code with Claude Opus 5.5 against Claude in Chrome, and
+Codex CLI with GPT-6.2-Sol (medium reasoning) against Codex in Chrome. Same model and prompts within a pair, fresh
+state every run, pass/fail from what the page recorded (or a checker on the answer). Suites: 5 public sites, an
+11-category capability gate, and private hard multi-step and image-heavy fixtures (shadow DOM, cross-origin iframes,
+canvas, drag and drop, virtual lists, charts, photos), 3 runs per task.
 
 <p align="center"><img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks-full.svg" alt="Tokens and tool calls per run for every suite: public sites, capability gate, hard multi-step, image-heavy" width="100%"></p>
 
@@ -119,76 +117,11 @@ The banner up top pools public sites and the capability gate into one "regular g
 | Hard multi-step (7 tasks) | 21 | 21/21 · 107k tok · 5.8 calls · 22 s | 21/21 · 375k tok · 10.0 calls · 34 s | **3.5×** |
 | Image-heavy (7 tasks) | 21 | 21/21 · 81k tok · 3.2 calls · 22 s | 21/21 · 219k tok · 5.5 calls · 30 s | **2.7×** |
 
-Codex in Chrome's one miss was the infinite-scroll gate task: it found the post and reported its code but never
-pressed Like. Codex makes fewer, bigger calls than Claude Code with either tool (Codex in Chrome runs several browser
-steps per JavaScript call), so the call gap is smaller there, but the token gap is wider: all 90 Codex in Chrome runs
-start by reading the plugin's browser documentation, then read pages as whole accessibility trees.
-
-The hard suite chains several awkward things per task, with fresh random answers every run. The task fixtures are
-kept private so they can't be trained or tuned against; the harness and every result are in [bench/](bench/).
-Claude Opus 5.5 Provenance Browser column: 0.3.0 → 0.3.1. Codex columns: GPT-6.2-Sol on 0.3.2.
-
-| task | category | Provenance Browser | Claude in Chrome | Provenance Browser (Codex) | Codex in Chrome |
-|---|---|---|---|---|---|
-| shadow | nested shadow DOM widgets | 358k · 13.3 → 307k · 11.0 calls | 875k · 22.7 calls | 126k · 7.3 | 418k · 11.7 |
-| iframe | nested cross-origin iframes | 443k · 15.7 → 215k · 8.0 | 713k · 28.7 | 88k · 5.0 | 307k · 8.3 |
-| canvas | canvas plus icon-only tools | 419k · 14.7 → 287k · 10.7 | 419k · 15.7 | 104k · 5.0 | 294k · 7.7 |
-| reorder | drag and drop plus a confirmation dialog | 418k · 14.0 → 185k · 6.7 | 625k · 23.7 | 88k · 5.0 | 355k · 9.3 |
-| virtual | long virtualized list | 348k · 12.0 → 167k · 5.7 | 550k · 15.3 | 136k · 6.0 | 631k · 15.3 |
-| debounce | async autocomplete | 187k · 6.7 → 217k · 7.7 | 467k · 23.0 | 123k · 7.3 | 395k · 11.0 |
-| export | menus plus a file download | 158k · 5.7 → 159k · 5.7 | 373k · 14.0 | 87k · 5.0 | 225k · 6.3 |
-
-Every hard task passed 3/3 for all four. Average cost per task with Claude Opus 5.5: $0.19 (0.3.0: $0.25) vs $0.52. A same-day rerun of
-0.3.0 came in at 20/21, 356k tokens and 12.6 calls, so the drop isn't run-to-run drift.
-
-What changed: drag handles (`cursor: grab`) get refs and `drag` prints the new list order; `scroll` and
-`scroll --until` work inside scrollable lists, not just the page; same-named buttons show their row; `text=` finds
-text in any frame; small pages list their short texts on arrival; unnamed icon pairs read as `left of "1"` /
-`right of "1"`; canvas crops carry a labelled grid, clicks on a canvas report the colour they hit, and `shot#N@x,y`
-pins coordinates to one picture. In your Chrome, clicks inside cross-origin frames are now real mouse clicks,
-and a click that doesn't reach its element is retried, then reported.
-
-Also new: `scroll --until` runs each step inside the page. It strides past the rows already rendered and moves on as
-soon as the list re-renders, so it walks long virtualized lists about twice as fast without skipping rows (`virtual`:
-38 s per task, down from 76 s on the previous build and 43 s on 0.3.0). It matches across cells, goes `up` too, and says which row
-matched. `select` handles custom dropdowns (ARIA combobox/listbox,
-plain-div menus, shadow DOM, frames) and autocomplete fields in one call. While a modal dialog is open, snapshots
-list only the dialog. In `text`, a `<select>` shows its current choice instead of every option.
-
-Where it doesn't win: `export` and `debounce` didn't move. `debounce` shows 7.7 calls against 6.7 above, but that's
-noise: each run takes 6, 7 or 8 calls depending on whether the agent re-checks the page after booking (about 27k
-tokens a call). A 5-run rerun of this build averaged 197k tokens and 7.0 calls, level with the same-day 0.3.0 rerun
-(196k, 7.0). `shadow` gained only a little over the previous build (11.3 → 11.0 calls): the dropdown is one call
-now, but the other widgets still take most of the turns. In the first `iframe`
-round, one 0.3.0 run burned 1.46M tokens because `scroll` couldn't reach an element clipped inside a nested
-cross-origin frame. That round also had a fixture bug, so `iframe` was rerun for both tools. Every run is in [bench/results/hard_runs.jsonl](bench/results/hard_runs.jsonl).
-
-The image-heavy suite puts what matters in pixels only: images are rendered per run, served under random names with
-empty alt text, and nothing about their content is in the DOM. It shares `canvas` with the hard suite.
-
-| task | category | Provenance Browser | Claude in Chrome | Provenance Browser (Codex) | Codex in Chrome |
-|---|---|---|---|---|---|
-| icons | icon-only buttons | 171k · 6.0 calls | 302k · 13.3 calls | 74k · 2.7 | 201k · 5.0 |
-| chart | read values off a chart image | 218k · 8.0 | 438k · 15.0 | 59k · 2.0 | 192k · 4.7 |
-| shop | pick products by their photos | 202k · 7.3 | 285k · 11.0 | 102k · 4.0 | 228k · 5.7 |
-| match | visual matching | 178k · 6.0 | 438k · 12.3 | 108k · 4.7 | 228k · 5.7 |
-| receipt | read a photographed document | 163k · 5.7 | 322k · 13.0 | 59k · 2.0 | 212k · 5.3 |
-| gauge | read analog gauges | 297k · 12.0 | 513k · 19.0 | 69k · 2.3 | 179k · 4.3 |
-| canvas | canvas plus icon-only tools | 297k · 10.7 | 454k · 16.0 | 99k · 4.7 | 294k · 7.7 |
-
-Every image task passed 3/3 for all four; average cost per task with Claude Opus 5.5 $0.21 vs $0.43.
-`gauge` is the weakest for Provenance Browser: its first-look crop is downscaled, so agents zoom into each dial (or download it and measure the needle) before
-answering. Every run is in [bench/results/image_runs.jsonl](bench/results/image_runs.jsonl).
-
 ### Capability
 
-Three suites where the question is whether the task gets done at all, not just what it costs: 12 widget-heavy
-[MiniWoB++](https://github.com/Farama-Foundation/miniwob-plusplus) tasks (date pickers, autocomplete, drag sorting,
-sliders, a rich-text editor, a terminal; scored by the page's own reward), 6
-[WebVoyager](https://github.com/MinorJerry/WebVoyager) tasks on the live sites (ESPN, GitHub, Cambridge Dictionary,
-arXiv, Wolfram|Alpha; deterministic checker on the answer, and an answer that admits it didn't use the site fails),
-and 10 private realistic tasks (inbox replies, checkout, signup, connecting an app in a popup, a ledger, slot booking). 3 runs
-per task, Provenance Browser 0.3.2.
+12 widget-heavy [MiniWoB++](https://github.com/Farama-Foundation/miniwob-plusplus) tasks (scored by the page's own
+reward), 6 [WebVoyager](https://github.com/MinorJerry/WebVoyager) tasks on the live sites, and 10 private realistic
+tasks (inbox, checkout, signup, popups, a ledger, booking); 3 runs per task.
 
 | suite | Provenance Browser | Claude in Chrome | fewer tokens | Provenance Browser (Codex) | Codex in Chrome | fewer tokens |
 |---|---|---|---|---|---|---|
@@ -196,47 +129,15 @@ per task, Provenance Browser 0.3.2.
 | WebVoyager (6 tasks, live) | 18/18 · 156k · 4.9 calls · 26 s | 18/18 · 391k · 13.0 calls · 62 s | **2.5×** | 17/18 · 94k · 4.7 · 21 s | 18/18 · 327k · 7.4 · 30 s | **3.5×** |
 | Realistic tasks (10, private) | 30/30 · 278k · 9.0 calls · 48 s | 30/30 · 716k · 29.5 calls · 99 s | **2.6×** | 28/30 · 151k · 8.0 · 25 s | 29/30 · 401k · 10.5 · 37 s | **2.7×** |
 
-The misses: on MiniWoB++ `text-editor` ("give the text Neque, the style bold"), Provenance Browser and Claude in
-Chrome each bolded "Neque" without its comma once and the page scored it -1. Provenance Browser (Codex) clicked the
-wrong `search-engine` result once. On the realistic tasks Provenance Browser (Codex) declined to place the checkout
-order once and gave up on the signup once after trying `--target chrome`, which the bench turns off for that suite;
-Codex in Chrome refused the popup task's payment reconciliation once.
+### agent-browser-benchmark
 
-A MiniWoB++ run passes when the page's own verdict on its one submission is a success: the raw reward the task
-passes to `core.endEpisode` is positive (MiniWoB++'s and BrowserGym's success test). The score the page shows
-afterwards ("0.98") is that reward with MiniWoB's time decay applied, so it is never compared against 1.0.
+[agent-browser-benchmark](https://github.com/umutc/agent-browser-benchmark) (Umut Celik) runs Claude Code with Claude
+Opus 5.5 through browser tools on 36 local fixture tasks (22 single-skill probes, 8 realistic tasks, 5 bug hunts, a
+baseline), checked against what the fixture server received. The first five rows are their published numbers; the
+last is our run of Provenance Browser in their harness.
 
-**Headless vs. a real Chrome.** dictionary.cambridge.org sits behind a Cloudflare bot check that stops a headless
-Chromium but not the user's own Chrome. Run headless, Provenance Browser went 15/18 on WebVoyager with all three
-misses that check, while Claude in Chrome, driving the real Chrome, went 18/18: that measured the browser, not the
-tool. So on live sites the bench now runs Provenance Browser in the same browser as the Chrome tools, the user's
-Chrome through its extension (`--target chrome`); that is the 18/18 above. The Codex column's WebVoyager runs predate
-that change and are still headless; its one miss is the same Cloudflare check. The headless runs stay in
-[bench/results/webvoyager_runs.jsonl](bench/results/webvoyager_runs.jsonl). Average cost per WebVoyager task with
-Claude Opus 5.5: $0.20 vs $0.46.
-
-Provenance Browser ran headless on its own Chromium (WebVoyager: the user's Chrome, see above) with
-[SKILL.md](src/provenance_browser/SKILL.md) in the prompt, under both agents (Codex with web search and its browser plugins turned off). Claude in Chrome and Codex in Chrome drove
-a real Chrome: Codex in Chrome is Codex's bundled Chrome plugin (the ChatGPT for Chrome extension, scripted from its
-Node REPL tool); `codex exec` doesn't list bundled plugin skills, so its control-chrome skill went in the prompt the
-same way, and the computer-use plugins were off so it couldn't fall back to driving Chrome with the keyboard. Tokens
-include cached input across the whole session: for Claude, input + cache writes + cache reads + output over every
-model; for Codex, the usage it reports at the end of the turn, `input_tokens` (which already counts cached input) +
-`output_tokens` (which already counts reasoning). The Claude pair's first two suites were measured on the
-pre-release build of the same engine. With the private fixtures in `$PB_BENCH_TASKS`:
-`python3 bench/run.py run --suite hard --reps 3 --configs pb,cic` (suites `public`, `gate`, `hard`, `image`, `cap`,
-plus the public `miniwob` and `webvoyager` that live in bench/; configs `pb`, `cic`, `pbx`, `cxc`).
-
-### Independent benchmark: agent-browser-benchmark
-
-[agent-browser-benchmark](https://github.com/umutc/agent-browser-benchmark) by Umut Celik
-([write-up](https://umutcelik.com.tr/blog/five-ways-to-drive-a-browser/)) runs Claude Code with Claude Opus 5.5
-(effort medium) through five browser tools on 36 local fixture tasks: 22 single-skill probes, 8 realistic tasks,
-5 bug hunts and a no-tools baseline. Each answer is checked against what the fixture server actually received. We
-added Provenance Browser to their harness as a sixth variant and ran only that one, every tier at their run counts
-(134 runs). **The first five rows are their published numbers** (Claude Code 2.1.285, September 2026), copied from
-their README. We didn't rerun them. **The last row is our run**, not theirs.
-
+| Variant | Probes solid | Passed (all runs) | Median time | Median input tokens | Fixed context | Cost, 134 runs |
+| --- | --- | --- | --- | --- | --- | --- |
 | Variant | Probes solid | Passed (all runs) | Median time | Median input tokens | Fixed context | Cost, 134 runs |
 | --- | --- | --- | --- | --- | --- | --- |
 | Claude in Chrome | 20/22 | 126/131 | 26 s | 122k | 15.7k | $22.5 |
@@ -244,43 +145,11 @@ their README. We didn't rerun them. **The last row is our run**, not theirs.
 | Orca browser | 20/22 | 126/131 | 13 s | 33k | 6.4k | $14.9 |
 | Safari MCP | 21/22 | 127/131 | 13 s | 38k | 8.5k | $10.7 |
 | Playwright MCP · WebKit | 22/22 | 131/131 | 13 s | 57k | 10.6k | $11.6 |
-| **Provenance Browser** (our run) | 20/22 | 125/131 | 13 s | 30k | 6.9k | $6.7 |
+| **Provenance Browser** (our run) | 22/22 | 131/131 | 12 s | 28k | 7.0k | $6.1 |
 
-The columns are defined as in their README. *Probes solid*: passed at least 2 of 3 runs. *Fixed context*: a reply
-that uses no tools. *Cost*: Claude Code's list-price `total_cost_usd`. Our row: Provenance Browser 0.3.2, Claude
-Code 2.1.337, macOS, December 2026. The agent used the CLI through Bash, with [SKILL.md](src/provenance_browser/SKILL.md)
-appended to the system prompt. That's how their harness wires the Orca CLI: Bash limited to `provenance-browser`
-commands, in `dontAsk` mode. Every run got a fresh private headless Chromium 153 at 1728×890, the viewport their
-Safari, WebKit and Orca lanes ran at. Provenance Browser attached to it with `PROVENANCE_BROWSER_CDP`, because its own
-launch is fixed at 1280×900 and the harness rejects anything under 1700 px wide. We ran 2 at a time (they ran 5),
-and our medians cover all 131 non-baseline runs (theirs: the parallel phase).
+WEBGAMES_SECTION
 
-To check for Claude Code version drift, we reran their Playwright MCP · Chrome lane on the baseline (3 runs) and six
-probes (once each) with 2.1.337. Fixed context came out at 10.55k vs their 10.62k (−0.6%), and the probes' median
-token change was −0.8% (5 of 6 within 1%). The outlier, `k1-controls` at −22%, came from the agent batching two
-tool calls into one turn. That Chrome window was 1661 px wide on our display. We allowed this for the drift check
-only.
-
-One harness fix: Claude Code 2.1.337 loads `~/.claude/CLAUDE.md` and auto-memory even with
-`--setting-sources project`, so the runner now sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and
-`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. We threw out a first full pass made without them: the runner machine's own
-CLAUDE.md sent logins to the user's Chrome, and the agent declined the login task 5/5.
-
-The 6 misses, all probes (realistic tasks 40/40, bug hunts 25/25):
-
-- `k1-print` 0/3: there's no print-media emulation. The agent called `window.print()`, which fired the page's
-  `beforeprint` handler and revealed the code, but `matchMedia('print')` was false when the page reported it, so the
-  checker failed the run. Twice the agent still claimed completion.
-- `k1-network` 2 of 3 failed: `network` shows method, status and URL, but no request bodies. It also listed the POST
-  as `ERR_ABORTED` even though the server got it. Two runs gave up instead of guessing. The run that passed hooked
-  `fetch` and replayed the page in an iframe.
-- `k1-cookie` 1 of 3 failed: the agent exported the HttpOnly cookie but wouldn't print it, because the tool marks
-  cookie exports as secret.
-
-`k1-responsive` passed 3/3 with no resize command: the agent loaded the page in a 400 px iframe, which the
-checker accepts. Every run record is in [bench/results/abb_runs.jsonl](bench/results/abb_runs.jsonl), the drift
-runs in [bench/results/abb_drift_runs.jsonl](bench/results/abb_drift_runs.jsonl), and the harness change in
-[bench/abb-variant.patch](bench/abb-variant.patch) (applies to umutc/agent-browser-benchmark at `72e9a71`).
+Per-task tables, misses, setup and how to rerun: [bench/RESULTS.md](bench/RESULTS.md).
 
 ## Why it's built this way
 
