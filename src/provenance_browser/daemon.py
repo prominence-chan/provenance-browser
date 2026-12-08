@@ -84,7 +84,9 @@ class Hub:
         lines = []
         if self.bridge and self.bridge.connected():
             try:
-                lines.append(self.chrome.cmd_status([], {}))
+                self.chrome.begin(opts)
+                note = self.bridge.shared_note()
+                lines.append(self.chrome.cmd_status([], opts) + (f" ({note})" if note else ""))
             except UserError as e:
                 lines.append(f"chrome extension: {e}")
         else:
@@ -117,6 +119,10 @@ class Hub:
                 self.bridge.drop()
             return "ok"
         if cmd == "pair_open":  # `setup chrome`: let the extension fetch the token after a click on Approve
+            if self.bridge and self.bridge.mode == "relay":
+                o = self.bridge.owner
+                raise UserError(f"another provenance-browser daemon (pid {o.get('pid')}, state {o.get('home')}) holds "
+                                f"the extension port {self.bridge.port}: pair from there, or stop it first")
             if not self.bridge or self.bridge.error:
                 raise UserError("the extension bridge isn't listening" + (f" ({self.bridge.error})" if self.bridge
                                                                            else f" ({cfg.ENV_NAME}_EXT_PORT=0)"))
@@ -143,7 +149,8 @@ class Hub:
         if not steps:
             raise UserError("usage: batch \"click e3\" \"type e5 'hi' --submit\" ... | batch '<json list>'")
         out, last = [], None
-        shared = {k: opts[k] for k in ("target", "tab", "timeout", "headed", "headless", "cdp", "vision") if k in opts}
+        shared = {k: opts[k] for k in ("target", "tab", "timeout", "headed", "headless", "cdp", "vision", "_session")
+                  if k in opts}
         for i, (cmd, a, o) in enumerate(steps, 1):
             if cmd in ("batch", "stop", "pair", "unpair", "login", "status"):
                 raise UserError(f"step {i}: {cmd} can't run inside batch")
@@ -166,6 +173,7 @@ class Hub:
             last = last if last in READS else None
         if last is None or (out and "FAILED" in out[-1] or out and out[-1].startswith("(stopped")):
             try:
+                target.begin(opts)
                 pid = target.pid_for({k: v for k, v in opts.items() if k == "tab"})
                 if pid in target.live_pids():
                     now = target.update(pid)
@@ -223,7 +231,12 @@ def handle(hub, token, raw):
     except ValueError:
         return {"ok": False, "out": "bad request"}, False
     if not isinstance(req, dict) or not secrets.compare_digest(str(req.get("token", "")), token):
-        return {"ok": False, "out": "forbidden"}, False
+        from . import __version__
+        return {"ok": False, "out": (
+            f"forbidden: this client's token is for an earlier daemon, not this one (pid {os.getpid()}, "
+            f"{cfg.PKG_DIR}, v{__version__}, started {time.strftime('%H:%M:%S', time.localtime(STARTED))}). "
+            f"Another client replaced the daemon in {cfg.HOME}; run the command again (it rereads the daemon's "
+            "state).")}, False
     cmd = req.get("cmd", "")
     if cmd == "stop":
         return {"ok": True, "out": "stopped"}, True
@@ -244,7 +257,11 @@ def handle(hub, token, raw):
     return res, False
 
 
+STARTED = time.time()
+
+
 def serve(mode, cdp, idle, ext_port):
+    from . import __version__
     os.makedirs(cfg.HOME, mode=0o700, exist_ok=True)
     token = secrets.token_hex(16)
     hub = Hub(mode, cdp, ext_port)
@@ -252,10 +269,12 @@ def serve(mode, cdp, idle, ext_port):
     conns = {}  # client socket -> unread bytes
     last, stop = time.time(), [False]
     write_state({"pid": os.getpid(), **addr, "token": token, "mode": mode, "cdp": cdp, "ext_port": ext_port,
-                 "v": cfg.PROTO, "code": cfg.code_stamp(), "started": time.time(), "python": sys.executable})
+                 "v": cfg.PROTO, "code": cfg.code_stamp(), "started": time.time(), "python": sys.executable,
+                 "pkg": cfg.PKG_DIR, "version": __version__})
     signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__(0, True))
-    ext = (f"extension bridge 127.0.0.1:{ext_port}" + (f" FAILED: {hub.bridge.error}" if hub.bridge.error else "")
-           if hub.bridge else "extension bridge off")
+    ext = (f"extension bridge 127.0.0.1:{ext_port}" + (
+        f" {hub.bridge.shared_note()}" if hub.bridge.mode == "relay" else
+        f" FAILED: {hub.bridge.error}" if hub.bridge.error else "") if hub.bridge else "extension bridge off")
     where = addr.get("sock") or f"127.0.0.1:{addr.get('port')}"
     print(f"browser daemon up on {where} mode={mode} cdp={cdp}; {ext}", flush=True)
 
@@ -319,7 +338,8 @@ def serve(mode, cdp, idle, ext_port):
                     if quit_:
                         stop[0] = True
             now = time.time()
-            connected = bool(hub.bridge and hub.bridge.connected())
+            # only the daemon that owns the extension port stays up for it; daemons relaying through it idle out
+            connected = bool(hub.bridge and hub.bridge.connected() and hub.bridge.mode == "owner")
             if hub.own is not None and hub.own.closed:
                 hub.own = None
                 if not connected:

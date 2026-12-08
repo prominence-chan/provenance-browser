@@ -75,6 +75,8 @@ class Session:
             return False, f"`{cmd}` is interactive: run `{cfg.PROG} {cmd}` in a terminal", []
         g.update({k: v for k, v in (extra or {}).items() if v})
         opts = {**opts, **{k: g[k] for k in ("tab", "timeout", "target", "cdp", "headed", "headless") if k in g}}
+        if g.get("session"):
+            opts["_session"] = g["session"]
         if "target" not in opts and cfg.TARGET and cmd != "login":
             opts["target"] = cfg.TARGET
         if opts.get("target") == "auto":
@@ -173,6 +175,9 @@ def handle(session, msg):
 
 
 def main():
+    from .client import SESSION_VARS
+    if not cfg.env("SESSION") and not any(os.environ.get(k) for k in SESSION_VARS[:5]):
+        os.environ["PROVENANCE_BROWSER_SESSION"] = f"mcp:{os.getpid()}"  # one agent session per MCP server process
     session = Session()
     out = sys.stdout.buffer
     for raw in sys.stdin.buffer:

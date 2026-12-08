@@ -19,7 +19,6 @@ class OwnTarget(Target):
         self.pages = {}       # id -> Page
         self.page_ids = {}    # id(Page) -> id
         self.next_id = 1
-        self.current = None
         self.pending_dl = []
         self.saved = []
         self.closed = False
@@ -48,7 +47,6 @@ class OwnTarget(Target):
             self._register(p)
         if not self.pages:
             self._register(self.ctx.new_page())
-        self.current = min(self.pages)
         self.new_tabs.clear()
 
     # --- bookkeeping
@@ -104,23 +102,31 @@ class OwnTarget(Target):
         self.sessions.pop(pid, None)
         self.logs.pop(pid, None)
         self.forget(pid)
-        if self.current == pid:
-            self.current = max(self.pages) if self.pages else None
 
     def live_pids(self):
         return self.pages
 
     def page(self, tab=None):
         if tab is not None:
-            if int(tab) not in self.pages:
+            try:
+                pid = int(str(tab).strip().removeprefix("tab").strip())
+            except ValueError:
+                raise UserError(f"--tab takes a tab number (see `tabs`), not {tab!r}")
+            if pid not in self.pages:
                 raise UserError(f"no tab {tab} (see `tabs`)")
-            return int(tab), self.pages[int(tab)]
-        if self.current not in self.pages:
-            if not self.pages:
-                self._register(self.ctx.new_page())
-                self.new_tabs.clear()
-            self.current = max(self.pages)
-        return self.current, self.pages[self.current]
+            return pid, self.pages[pid]
+        pid = self.my_current()
+        if pid is None:  # this session's first tab: an untouched blank tab nobody owns, else a new one
+            blank = [p for p in sorted(self.pages) if p not in self.owner and self.pages[p].url == "about:blank"]
+            if blank:
+                pid = blank[0]
+            else:
+                pid = self._register(self.ctx.new_page())
+                if pid in self.new_tabs:
+                    self.new_tabs.remove(pid)
+            self.claim(pid)
+            self.set_current(pid)
+        return pid, self.pages[pid]
 
     def pid_for(self, opts):
         return self.page(opts.get("tab"))[0]
@@ -273,21 +279,36 @@ class OwnTarget(Target):
         fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
         if fn is None:
             raise UserError(f"unknown command {cmd!r} (run {cfg.PROG} with no args for usage)")
+        self.begin(opts)
         self.new_tabs.clear()
         out = self.guarded(cmd, fn, args, opts)
         extra = []
         new = [n for n in self.new_tabs if n in self.pages]
+        for n in new:
+            if n not in self.owner:
+                o = self.new_tab_owner(n, self.opener_of(n))
+                if o:
+                    self.claim(n, o)
+        new = [n for n in new if self.mine(n)]
         if new and cmd not in ("open", "tab", "login"):
-            self.current = new[-1]
+            self.set_current(new[-1])
             self.settle(new[-1], 5)
             extra.append("opened new tab → " + self.head(new[-1]))
         extra += self.flush_downloads()
         return "\n".join(x for x in [out, *extra] if x)
 
+    def opener_of(self, pid):
+        try:
+            op = self.pages[pid].opener()
+        except Exception:
+            return None
+        return self.page_ids.get(id(op)) if op is not None else None
+
     def cmd_status(self, args, opts):
         mode = f"cdp {self.cdp_url}" if self.cdp_url else self.mode
-        pid, page = self.page(None)
-        return (f"own browser running ({mode}), {len(self.pages)} tab(s), current: {self.head(pid)}\n"
+        pid = self.my_current()
+        return (f"own browser running ({mode}), {len(self.pages)} tab(s), current: "
+                f"{self.head(pid) if pid else '(none for this session yet)'}\n"
                 f"profile: {cfg.PROFILE if not self.cdp_url else '(the attached Chrome)'}\ndownloads: {cfg.DOWNLOADS}")
 
     def cmd_open(self, args, opts):
@@ -297,9 +318,12 @@ class OwnTarget(Target):
         if opts.get("new-tab") or opts.get("new_tab"):
             page = self.ctx.new_page()
             pid = self._register(page)
+            if pid in self.new_tabs:
+                self.new_tabs.remove(pid)
+            self.claim(pid)
         else:
             pid, page = self.page(opts.get("tab"))
-        self.current = pid
+        self.set_current(pid)
         try:
             resp = page.goto(url, wait_until="domcontentloaded", timeout=max(30.0, float(opts.get("timeout") or 0))
                              * 1000)
@@ -325,14 +349,18 @@ class OwnTarget(Target):
         return "\n".join(out)
 
     def cmd_tabs(self, args, opts):
-        return "\n".join(("* " if pid == self.current else "  ") + self.head(pid)
+        cur = self.my_current()
+        return "\n".join(("* " if pid == cur else "  ") + self.head(pid) + self.whose(pid)
                          for pid in sorted(self.pages)) or "no tabs"
 
     def cmd_tab(self, args, opts):
         if not args:
             return self.cmd_tabs(args, opts)
         pid, page = self.page(args[0])
-        self.current = pid
+        if pid in self.owner and not self.mine(pid) and not opts.get("force"):
+            raise UserError(f"tab {pid} is another agent session's: work in your own tabs (`open <url> --new-tab`), "
+                            "or pass --force if you were asked to take it over")
+        self.set_current(pid)
         try:
             page.bring_to_front()
         except Exception:
@@ -340,15 +368,19 @@ class OwnTarget(Target):
         return self.head(pid)
 
     def cmd_close(self, args, opts):
-        pid, page = self.page(args[0] if args else opts.get("tab"))
-        page.close()
-        self._forget(pid)
-        if not self.pages:
+        pids = self.close_targets(args, opts)
+        if pids and len(self.pages) <= len(pids):  # keep the browser alive with one blank, unowned tab
             self._register(self.ctx.new_page())
             self.new_tabs.clear()
-            self.current = max(self.pages)
-        cur, p = self.page(None)
-        return f"closed tab {pid}; current: {self.head(cur)}"
+        for pid in pids:
+            page = self.pages.get(pid)
+            if page is not None:
+                page.close()
+            self._forget(pid)
+        cur = self.my_current()
+        what = f"closed tab {pids[0]}" if len(pids) == 1 else f"closed {len(pids)} tab(s)" + (
+            f" ({', '.join(map(str, pids))})" if pids else "")
+        return what + (f"; current: {self.head(cur)}" if cur else "; this session has no tabs left")
 
     def cmd_click(self, args, opts):
         if not args:

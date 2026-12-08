@@ -263,6 +263,8 @@ def main(argv=None, compat=False, script=None):
     if cmd == "batch" and args == ["-"]:
         args = [sys.stdin.read()]
     opts = {**opts, **{k: g[k] for k in ("tab", "timeout", "target", "cdp", "headed", "headless") if k in g}}
+    if g.get("session"):
+        opts["_session"] = g["session"]
     if "target" not in opts and cfg.TARGET and cmd != "login":  # login: the user's Chrome unless --target own
         opts["target"] = cfg.TARGET
     t = float(g.get("timeout") or cfg.DEFAULT_TIMEOUT)

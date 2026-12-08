@@ -1,7 +1,7 @@
 """Command-line flag parsing, shared by the CLI and batch steps. Stdlib only (the CLI's fast path imports it)."""
 import re
 
-GLOBAL_VALUE = {"--cdp", "--tab", "--timeout", "--target"}
+GLOBAL_VALUE = {"--cdp", "--tab", "--timeout", "--target", "--session"}
 GLOBAL_BOOL = {"--headed", "--headless"}
 VALUE_OPTS = {"--grep", "--max", "--px", "--file", "--ref", "--scale", "--region", "--quality", "--filter", "--margin",
               "--until", "--vision"}
@@ -30,7 +30,7 @@ def parse(argv):
             break
         elif a.startswith("--") and len(a) > 2:
             k, _, v = a[2:].partition("=")
-            if k in ("cdp", "tab", "timeout", "target"):
+            if k in ("cdp", "tab", "timeout", "target", "session"):
                 g[k] = v
             else:
                 opts[k] = v or True

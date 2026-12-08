@@ -108,6 +108,13 @@ class Target(VisionMixin):
         self.shots = collections.OrderedDict()  # "shot#3" -> (path, pid, last_img entry): pictures, fetched on demand
         self.shot_n = 0
         self.unchanged = False
+        # tab ownership: several agents share one daemon, each with its own current tab. A tab belongs to the
+        # session that opened it (a popup to the owner of the tab that opened it); commands without --tab only use
+        # the session's own tabs, and `close` only closes them. Tabs nobody here opened (the user's, or another
+        # daemon's) are never picked implicitly and never closed.
+        self.session = "default"
+        self.owner = {}     # pid -> session that opened it
+        self.cur = {}       # session -> its current pid
 
     # --- primitives
     def pid_for(self, opts):
@@ -166,7 +173,74 @@ class Target(VisionMixin):
         fmt = "png" if path.lower().endswith(".png") else "jpeg"
         return f"{path} ({W}x{H} {fmt}, ~{img_tokens(W, H)} image tokens) {h}"
 
+    # --- sessions and tab ownership
+    def begin(self, opts):
+        self.session = str(opts.get("_session") or "default")
+
+    def claim(self, pid, session=None):
+        self.owner[pid] = session or self.session
+        self.owner_changed()
+
+    def owner_changed(self):
+        pass  # the chrome target persists ownership
+
+    def mine(self, pid):
+        return self.owner.get(pid) == self.session
+
+    def own_tabs(self):
+        return sorted(p for p in self.live_pids() if self.owner.get(p) == self.session)
+
+    def set_current(self, pid):
+        if self.cur.get(self.session) != pid:
+            self.cur[self.session] = pid
+            self.owner_changed()
+
+    def my_current(self):
+        p = self.cur.get(self.session)
+        if p in self.live_pids():
+            return p
+        mine = self.own_tabs()
+        if mine:
+            self.cur[self.session] = mine[-1]
+            return mine[-1]
+        return None
+
+    def whose(self, pid):
+        """'' for this session's tabs, else a short note for listings."""
+        if self.mine(pid):
+            return ""
+        return " [another agent session's]" if pid in self.owner else " [not opened by an agent here]"
+
+    def new_tab_owner(self, pid, opener):
+        """A tab that appeared during this command: the owner of the tab that opened it, else this session."""
+        if opener is not None:
+            return self.owner.get(opener)
+        return self.session
+
+    def closable(self, pid):
+        if not self.mine(pid):
+            who = "another agent session" if pid in self.owner else "the user or another program"
+            raise UserError(f"tab {pid} belongs to {who}, not this session: not closing it (close only closes tabs "
+                            "this session opened)")
+
+    def close_targets(self, args, opts):
+        """Which tabs `close` closes: --all = every tab this session opened, else the one given or the current."""
+        if opts.get("all"):
+            return self.own_tabs()
+        if args or opts.get("tab") is not None:
+            pid = self.pid_for({"tab": args[0] if args else opts["tab"]})
+        else:
+            pid = self.my_current()
+            if pid is None:
+                raise UserError("this session has no tab to close (`tabs` lists the group)")
+        self.closable(pid)
+        return [pid]
+
     def forget(self, pid):
+        if self.owner.pop(pid, None) is not None:
+            self.owner_changed()
+        for s in [s for s, p in self.cur.items() if p == pid]:
+            del self.cur[s]
         for k in [k for k in self.refs if k[0] == pid]:
             del self.refs[k]
         self.prefixes.pop(pid, None)
