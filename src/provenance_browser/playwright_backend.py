@@ -616,6 +616,15 @@ class OwnTarget(Target):
             if os.path.isdir(cfg.DOWNLOADS) else []
         return "\n".join(files[-20:]) or f"no downloads yet ({cfg.DOWNLOADS})"
 
+    def set_viewport(self, pid, size):
+        page = self.pages[pid]
+        orig = self.__dict__.setdefault("orig_viewport", {})
+        if pid not in orig:
+            orig[pid] = page.viewport_size  # None on an attached Chrome (--cdp): no Playwright viewport there
+        if orig[pid] is None:
+            return super().set_viewport(pid, size)
+        page.set_viewport_size(size or orig[pid])
+
     def cmd_cookies(self, args, opts):
         sub = args[0] if args else "list"
         if sub == "list" or (sub not in ("export", "import") and len(args) == 1):  # `cookies example.com` lists too

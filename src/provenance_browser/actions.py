@@ -11,6 +11,7 @@ from .vision import POINT_RE, VisionMixin
 
 ACTIONS = {"click", "type", "select", "check", "uncheck", "hover", "press", "drag", "upload", "download", "scroll"}
 EXPECT_CHANGE = {"click", "check", "uncheck", "select", "drag"}
+VIEWPORTS = {"phone": "390x844", "mobile": "390x844", "tablet": "768x1024"}
 MEDIA_WORDS = {"print": ("media", "print"), "screen": ("media", ""), "dark": ("prefers-color-scheme", "dark"),
                "light": ("prefers-color-scheme", "light"), "reduced-motion": ("prefers-reduced-motion", "reduce"),
                "reset": None}
@@ -888,6 +889,36 @@ class Target(VisionMixin):
         pid = self.pid_for(opts)
         entries, note = self.get_logs(pid, "console", bool(opts.get("clear")))
         return (note + "\n" if note else "") + fmt_logs("console", entries, opts)
+
+    def set_viewport(self, pid, size):
+        """size = {"width", "height"} css px, or None for the browser's own size again (CDP device metrics)."""
+        if size:
+            self.cdp(pid, "Emulation.setDeviceMetricsOverride", {**size, "deviceScaleFactor": 0, "mobile": False})
+        else:
+            self.cdp(pid, "Emulation.clearDeviceMetricsOverride")
+
+    def cmd_viewport(self, args, opts):
+        """Resize this tab's viewport (css px): `viewport 400x800`, `viewport 400` (keeps the height), `viewport phone`
+        / `tablet`, `viewport reset`. Media queries, innerWidth and resize listeners follow."""
+        a = (args[0].lower() if args else "")
+        pid = self.pid_for(opts)
+        m = re.fullmatch(r"(\d{2,5})(?:[x×,](\d{2,5}))?", VIEWPORTS.get(a, a))
+        if a != "reset" and not m:
+            raise UserError("usage: viewport <width>x<height> | <width> | phone | tablet | reset   (css px, this tab)")
+        size = None
+        if m:
+            h = int(m.group(2)) if m.group(2) else int(self.main_eval(pid, "innerHeight") or 800)
+            size = {"width": int(m.group(1)), "height": h}
+        before = self.url_of(pid)
+        try:
+            self.set_viewport(pid, size)
+        except Exception as e:
+            if "isn't allowed" in str(e):
+                raise UserError("the Chrome extension is older than this CLI and can't resize: reload it at "
+                                "chrome://extensions (or use --target own)")
+            raise
+        w, h = self.main_eval(pid, "[innerWidth, innerHeight]")
+        return self.after(pid, before, f"viewport: {w}x{h}" + ("" if size else " (reset)"), opts)
 
     def cmd_media(self, args, opts):
         """CSS media emulation through CDP (Emulation.setEmulatedMedia): `print` / `screen` switch the media type

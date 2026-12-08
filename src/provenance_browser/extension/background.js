@@ -20,7 +20,7 @@ const VERSION = chrome.runtime.getManifest().version;
 const CDP_ALLOWED = new Set(['Runtime.evaluate', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
   'Page.captureScreenshot', 'Page.getLayoutMetrics', 'DOM.setFileInputFiles', 'DOM.getBoxModel', 'DOM.describeNode',
   'Accessibility.getFullAXTree', 'Accessibility.getPartialAXTree', 'Emulation.setFocusEmulationEnabled',
-  'Emulation.setEmulatedMedia']);
+  'Emulation.setEmulatedMedia', 'Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride']);
 const LOG_CAP = 300;
 
 let ws = null, authed = false, state = 'starting', detail = '', retry = 1000, timer = null, lastCmd = 0;

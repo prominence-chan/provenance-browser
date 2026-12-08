@@ -38,6 +38,9 @@ document.body.appendChild(p); }, 700);</script>""",
     "captcha.html": """<!doctype html><title>Just a moment...</title>
 <p>Checking if the site connection is secure</p><div class="cf-turnstile" data-sitekey="x"></div>""",
     "file.txt": "hello download\n",
+    "narrow.html": """<!doctype html><title>Offers</title><h1>Offers</h1><p id=o hidden>Phone code: N4RR0W</p>
+<script>const q = matchMedia('(max-width: 480px)'); const f = () => { o.hidden = !q.matches; };
+q.addEventListener('change', f); f();</script>""",
     "print.html": """<!doctype html><title>Invoice</title><style>.po{display:none}@media print{.po{display:block}}
 @media (prefers-color-scheme: dark){#scheme::after{content:"dark"}}</style><h1>Invoice</h1>
 <p class=po id=po>Print code: <span id=pc>waiting</span></p><p id=scheme>scheme:</p>
@@ -395,6 +398,17 @@ class BrowserTool(unittest.TestCase):
         self.assertRegex(net, r'POST \S+ fetch \S*/sync.json\n    body: \{"syncId":"S7NC","client":"web"\}')
         self.b("eval", "document.cookie = 'vis=1; path=/'")
         self.assertRegex(self.b("cookies"), r"(?m)^vis=1  \(127\.0\.0\.1/")
+
+    def test_14c_viewport(self):
+        self.b("open", self.base + "/narrow.html")
+        out = self.b("viewport", "400x700")
+        self.assertIn("viewport: 400x700", out)
+        self.assertIn("N4RR0W", out)
+        self.assertEqual(self.b("eval", "innerWidth").strip(), "400")
+        self.assertIn("viewport: 390x844", self.b("viewport", "phone"))
+        self.assertIn("(reset)", self.b("viewport", "reset"))
+        self.assertEqual(self.b("eval", "innerWidth").strip(), "1280")
+        self.assertIn("usage: viewport", self.b("viewport", "huge", ok=False))
 
     def test_15_stale_ref_after_navigation(self):
         self.b("open", self.base + "/index.html")
