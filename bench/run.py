@@ -316,7 +316,7 @@ def run_one(ht, suite, config, task, tag):
     work = tempfile.mkdtemp(prefix="pbh_")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
     env["PYTHONPATH"] = os.path.join(ROOT, "src")  # this checkout's engine, not whatever is installed
-    home, tabs_before, pb_before = None, None, None
+    home, tabs_before = None, None
     turns = getattr(ht, "MAX_TURNS", None)
     if config in ("pb", "pbx") and suite in CHROME_SUITES:
         # its own agent session: its own current tab, and the cleanup closes only the tabs this run opened

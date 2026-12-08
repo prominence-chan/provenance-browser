@@ -36,7 +36,7 @@ How we adapt the judges to Claude Code transcripts (both configs get exactly the
 - Odysseys: the trajectory is placed before the rubric item in the user message (same text otherwise) so the rubric
   calls of one run share a prompt prefix.
 """
-import base64, json, os, random, re, subprocess, sys, threading
+import json, os, random, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
