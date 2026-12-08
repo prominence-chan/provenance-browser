@@ -227,6 +227,61 @@ pre-release build of the same engine. With the private fixtures in `$PB_BENCH_TA
 `python3 bench/run.py run --suite hard --reps 3 --configs pb,cic` (suites `public`, `gate`, `hard`, `image`, `cap`,
 plus the public `miniwob` and `webvoyager` that live in bench/; configs `pb`, `cic`, `pbx`, `cxc`).
 
+### Independent benchmark: agent-browser-benchmark
+
+[agent-browser-benchmark](https://github.com/umutc/agent-browser-benchmark) by Umut Celik
+([write-up](https://umutcelik.com.tr/blog/five-ways-to-drive-a-browser/)) runs Claude Code with Claude Opus 5.5
+(effort medium) through five browser tools on 36 local fixture tasks: 22 single-skill probes, 8 realistic tasks,
+5 bug hunts and a no-tools baseline. Each answer is checked against what the fixture server actually received. We
+added Provenance Browser to their harness as a sixth variant and ran only that one, every tier at their run counts
+(134 runs). **The first five rows are their published numbers** (Claude Code 2.1.285, September 2026), copied from
+their README. We didn't rerun them. **The last row is our run**, not theirs.
+
+| Variant | Probes solid | Passed (all runs) | Median time | Median input tokens | Fixed context | Cost, 134 runs |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude in Chrome | 20/22 | 126/131 | 26 s | 122k | 15.7k | $22.5 |
+| Playwright MCP · Chrome | 22/22 | 131/131 | 13 s | 57k | 10.6k | $10.9 |
+| Orca browser | 20/22 | 126/131 | 13 s | 33k | 6.4k | $14.9 |
+| Safari MCP | 21/22 | 127/131 | 13 s | 38k | 8.5k | $10.7 |
+| Playwright MCP · WebKit | 22/22 | 131/131 | 13 s | 57k | 10.6k | $11.6 |
+| **Provenance Browser** (our run) | 20/22 | 125/131 | 13 s | 30k | 6.9k | $6.7 |
+
+The columns are defined as in their README. *Probes solid*: passed at least 2 of 3 runs. *Fixed context*: a reply
+that uses no tools. *Cost*: Claude Code's list-price `total_cost_usd`. Our row: Provenance Browser 0.3.2, Claude
+Code 2.1.337, macOS, December 2026. The agent used the CLI through Bash, with [SKILL.md](src/provenance_browser/SKILL.md)
+appended to the system prompt. That's how their harness wires the Orca CLI: Bash limited to `provenance-browser`
+commands, in `dontAsk` mode. Every run got a fresh private headless Chromium 153 at 1728×890, the viewport their
+Safari, WebKit and Orca lanes ran at. Provenance Browser attached to it with `PROVENANCE_BROWSER_CDP`, because its own
+launch is fixed at 1280×900 and the harness rejects anything under 1700 px wide. We ran 2 at a time (they ran 5),
+and our medians cover all 131 non-baseline runs (theirs: the parallel phase).
+
+To check for Claude Code version drift, we reran their Playwright MCP · Chrome lane on the baseline (3 runs) and six
+probes (once each) with 2.1.337. Fixed context came out at 10.55k vs their 10.62k (−0.6%), and the probes' median
+token change was −0.8% (5 of 6 within 1%). The outlier, `k1-controls` at −22%, came from the agent batching two
+tool calls into one turn. That Chrome window was 1661 px wide on our display. We allowed this for the drift check
+only.
+
+One harness fix: Claude Code 2.1.337 loads `~/.claude/CLAUDE.md` and auto-memory even with
+`--setting-sources project`, so the runner now sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. We threw out a first full pass made without them: the runner machine's own
+CLAUDE.md sent logins to the user's Chrome, and the agent declined the login task 5/5.
+
+The 6 misses, all probes (realistic tasks 40/40, bug hunts 25/25):
+
+- `k1-print` 0/3: there's no print-media emulation. The agent called `window.print()`, which fired the page's
+  `beforeprint` handler and revealed the code, but `matchMedia('print')` was false when the page reported it, so the
+  checker failed the run. Twice the agent still claimed completion.
+- `k1-network` 2 of 3 failed: `network` shows method, status and URL, but no request bodies. It also listed the POST
+  as `ERR_ABORTED` even though the server got it. Two runs gave up instead of guessing. The run that passed hooked
+  `fetch` and replayed the page in an iframe.
+- `k1-cookie` 1 of 3 failed: the agent exported the HttpOnly cookie but wouldn't print it, because the tool marks
+  cookie exports as secret.
+
+`k1-responsive` passed 3/3 with no resize command: the agent loaded the page in a 400 px iframe, which the
+checker accepts. Every run record is in [bench/results/abb_runs.jsonl](bench/results/abb_runs.jsonl), the drift
+runs in [bench/results/abb_drift_runs.jsonl](bench/results/abb_drift_runs.jsonl), and the harness change in
+[bench/abb-variant.patch](bench/abb-variant.patch) (applies to umutc/agent-browser-benchmark at `72e9a71`).
+
 ## Why it's built this way
 
 | choice | grounded in |
