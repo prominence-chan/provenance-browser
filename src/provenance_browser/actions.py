@@ -106,6 +106,16 @@ QUIET_JS = r"""(() => { const w = window; let q = w.__pbQuiet;
   const b = document.body; return [q.n, document.readyState, b ? b.textContent.length : 0]; })()"""
 
 
+# A cheap "is the page still changing?" probe: elements added or removed since the page was first probed (a
+# MutationObserver it installs once), the document's readyState, and the length of its text.
+QUIET_JS = r"""(() => { const w = window; let q = w.__pbQuiet;
+  if (!q) { q = w.__pbQuiet = {n: 0};
+    try { new MutationObserver(ms => { for (const m of ms) for (const x of m.addedNodes) if (x.nodeType === 1) { q.n++; return; }
+                                       for (const m of ms) for (const x of m.removedNodes) if (x.nodeType === 1) { q.n++; return; } })
+            .observe(document, {childList: true, subtree: true}); } catch (e) {} }
+  const b = document.body; return [q.n, document.readyState, b ? b.textContent.length : 0]; })()"""
+
+
 class Target(VisionMixin):
     """Command logic shared by both targets. Subclasses provide the primitives at the top."""
     kind = "?"

@@ -24,6 +24,10 @@ Other commands: `find "<words>"`, `select <t> <opt>` (native/custom dropdowns an
 
 Each agent session has its own tabs: `open` reuses your current tab or opens a new one, never another session's or the user's (`tabs` marks those; `--tab N` uses one explicitly). `close --all` closes only the tabs you opened. In the user's Chrome your tabs stay in the background; if a page stays blank or media must play, `tab N --show`.
 
+## Tabs
+
+Each agent session has its own tabs: `open` reuses your current tab or opens a new one, never another session's or the user's (`tabs` marks those; `--tab N` uses one explicitly). `close --all` closes only the tabs you opened. In the user's Chrome your tabs stay in the background; if a page stays blank or media must play, `tab N --show`.
+
 ## Targets & Vision
 
 - `--target chrome|own`: `chrome` = user's logged-in Chrome (own tab group; pair once via `setup chrome`); `own` = private Playwright Chromium with none of the user's logins. Auto-selects `chrome` when paired.

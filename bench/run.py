@@ -5,7 +5,9 @@
 
 Suites: public (5 live public sites), gate (11-category capability gate), hard (multi-step), image (image-heavy),
 cap (8 realistic tasks where success differs; private, cap_tasks.py), miniwob (12 MiniWoB++ tasks; public, bench/),
-webvoyager (6 WebVoyager tasks on live sites; public, bench/).
+webvoyager (6 WebVoyager tasks on live sites; public, bench/), om2w and odysseys (public hard benchmarks: 30-task
+read-only subsets of Online-Mind2Web and Odysseys on the live web, judged by each benchmark's own LLM judge prompt
+through `claude -p`; see bench/public_hard.py).
 The task fixtures (pages, prompts, checkers) are kept private so they can't leak into training data or be tuned
 against; this file is only the harness. It imports them from $PB_BENCH_TASKS (default
 ~/Desktop/Development/provenance-bench-private), which must contain hard_tasks.py and image_tasks.py (hard, image),
@@ -49,13 +51,14 @@ CODEX_MODEL = os.environ.get("CODEX_MODEL", "gpt-6.2-sol")
 CODEX_EFFORT = os.environ.get("CODEX_EFFORT", "medium")
 CODEX_CFGS = ("pbx", "cxc")
 CFGS = ("pb", "cic", "pbx", "cxc")
-CHROME_SUITES = ("webvoyager",)  # pb/pbx drive the user's Chrome through the extension here (see the docstring)
+CHROME_SUITES = ("webvoyager", "om2w", "odysseys")  # pb/pbx drive the user's Chrome through the extension here (see the docstring)
 CHROME_HOME = os.path.expanduser(os.environ.get("PB_CHROME_HOME") or "~/.provenance-browser")
 SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
 NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
 LOG_LOCK = threading.Lock()
 KEEP = ("time", "tag", "config", "task", "model", "ok", "tokens", "tok_in", "tok_out", "tool_calls", "tools",
-        "violations", "secs", "timed_out", "cost")
+        "violations", "secs", "wall", "timed_out", "cost", "score", "judge", "judge_tokens", "week_pct")
+OPEN_WEB = ("om2w", "odysseys")  # judged from the transcript; tasks roam the open web, so tab cleanup can't go by domain
 # The published numbers, per suite and config: (default tag, {task: tag override}). Hard suite: Provenance Browser
 # from "hard-0.3.1d" (this release; "hard-0.3.1" is the build before faster list scrolling, one-call custom dropdowns
 # and modal scoping, "hard-0.3.1b"/"c" partial dev runs of it; the 0.3.0 runs are tagged "hard" and "base-0.3.0", a
@@ -77,6 +80,8 @@ PUBLISHED = {
     "webvoyager": {"pb": ("chrome-wv", {}), "cic": ("base-wv", {}), "pbx": ("chrome-wv", {}),
                    "cxc": ("base-webvoyager", {})},
     "cap": {c: ("base-cap", {}) for c in CFGS},
+    "om2w": {"pb": ("ph1", {}), "cic": ("ph1", {})},
+    "odysseys": {"pb": ("ph1", {}), "cic": ("ph1", {})},
 }
 
 
@@ -84,7 +89,7 @@ def tasks(suite="hard"):
     """The private fixture module for a suite (hard_tasks with image_tasks registered into it, public_tasks,
     gate_tasks); each has new_run / prompt_for / check / serve / SUITES."""
     import importlib
-    if suite in ("miniwob", "webvoyager"):  # public: live in bench/ (MiniWoB++ needs a checkout)
+    if suite in ("miniwob", "webvoyager") + OPEN_WEB:  # public: live in bench/ (MiniWoB++ needs a checkout)
         sys.path.insert(0, HERE)
         return importlib.import_module(suite + "_tasks")
     mod = {"public": "public_tasks", "gate": "gate_tasks"}.get(suite, "hard_tasks")
@@ -148,23 +153,101 @@ def close_new_tabs(before, hosts, rid=None):
            or (rid and f"/r/{rid}/" in (u or ""))]
     for i in ids:
         js = (f'const c = Application("Google Chrome"); c.windows().forEach(w => w.tabs().forEach(t => '
-              f'{{ if (t.id() === {i}) t.close(); }}));')
+              f'{{ if (String(t.id()) === "{i}") t.close(); }}));')
         subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, timeout=20)
     return len(ids)
 
 
-def close_agent_tabs(env, hosts):
-    """Close the tabs left in Provenance Browser's agent group in the user's Chrome (pb/pbx on CHROME_SUITES) that
-    are on the task's sites. The daemon keeps its agent tab between runs, so a tab one run opened can be reused by
-    the next and never look new to close_new_tabs."""
+def close_session_tabs(env):
+    """Close the tabs this run's agent session opened in Provenance Browser's group (`close --all` under the run's
+    PROVENANCE_BROWSER_SESSION). Tabs of other sessions (other runs, other agents, the user) are never touched."""
     pb = [sys.executable, "-m", "provenance_browser"]
-    out = subprocess.run(pb + ["tabs", "--target", "chrome"], env=env, capture_output=True, text=True,
+    out = subprocess.run(pb + ["close", "--all", "--target", "chrome"], env=env, capture_output=True, text=True,
                          timeout=60).stdout
-    ids = [m.group(1) for m in re.finditer(r"^[* ] tab (\S+) · .* · (\S+)$", out, re.M)
-           if any(h in m.group(2) for h in hosts)]
+    m = re.search(r"closed (\d+) tab|closed tab \d+", out)
+    return 0 if not m else int(m.group(1)) if m.group(1) else 1
+
+
+def group_tab_ids(env):
+    """Chrome tab ids of every tab in Provenance Browser's agent group (any session), so a cic cleanup spares them."""
+    pb = [sys.executable, "-m", "provenance_browser"]
+    out = subprocess.run(pb + ["tabs", "--json", "--target", "chrome"], env=env, capture_output=True, text=True,
+                         timeout=60).stdout
+    try:
+        return {t["id"] for t in json.loads(out)}
+    except (ValueError, KeyError, TypeError):
+        return set()
+
+
+def close_cic_tabs(before, env):
+    """Open-web suites: close the Chrome tabs that are new since a cic run started, except tabs in Provenance
+    Browser's agent group (by Chrome tab id, read just before closing)."""
+    after = chrome_tabs()
+    if after is None or before is None:
+        return 0
+    spare = group_tab_ids(dict(env, PROVENANCE_BROWSER_HOME=CHROME_HOME, PYTHONPATH=os.path.join(ROOT, "src")))
+    ids = [i for i, u in sorted(after.items(), reverse=True)
+           if i not in before and i not in spare and not (u or "").startswith("chrome://")]
     for i in ids:
-        subprocess.run(pb + ["close", i, "--target", "chrome"], env=env, capture_output=True, timeout=60)
+        js = (f'const c = Application("Google Chrome"); c.windows().forEach(w => w.tabs().forEach(t => '
+              f'{{ if (String(t.id()) === "{i}") t.close(); }}));')
+        subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, timeout=20)
     return len(ids)
+
+
+def run_agent(cmd, cwd, env, timeout):
+    """Run the agent CLI; stop it once it has printed its result event (a backgrounded shell command or Monitor can
+    keep it alive for minutes after the answer). Returns (stdout, timed_out, secs until the result event). The
+    result event's own duration_ms covers only the last turn when a background task woke the agent, so it isn't used."""
+    import signal
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+    lines, done, session, t0 = [], threading.Event(), [None], time.time()
+
+    def reader():
+        for line in p.stdout:
+            lines.append(line)
+            if '"result"' not in line:
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                session[0] = time.time() - t0
+                done.set()
+        done.set()
+    t = threading.Thread(target=reader, daemon=True)
+    t.start()
+    timed_out = not done.wait(timeout)
+    try:
+        p.wait(3)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+            p.wait(5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+    t.join(5)
+    return "".join(lines), timed_out, session[0]
+
+
+def week_pct(out):
+    """The seven-day Claude usage the CLI reported at the end of this session (rate_limit_event), in percent."""
+    pct = None
+    for line in out.splitlines():
+        if '"rate_limit_event"' in line:
+            try:
+                info = json.loads(line).get("rate_limit_info") or {}
+            except ValueError:
+                continue
+            w = (info.get("unifiedWindows") or {}).get("seven_day") or {}
+            if w.get("utilization") is not None:
+                pct = round(float(w["utilization"]) * 100, 1)
+    return pct
 
 
 FETCH_RE = r"\b(curl|wget|urllib|requests|httpx|http\.client)\b"
@@ -233,9 +316,12 @@ def run_one(ht, suite, config, task, tag):
     work = tempfile.mkdtemp(prefix="pbh_")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
     env["PYTHONPATH"] = os.path.join(ROOT, "src")  # this checkout's engine, not whatever is installed
-    home, tabs_before = None, None
+    home, tabs_before, pb_before = None, None, None
+    turns = getattr(ht, "MAX_TURNS", None)
     if config in ("pb", "pbx") and suite in CHROME_SUITES:
-        env.update(PROVENANCE_BROWSER_HOME=CHROME_HOME, PROVENANCE_BROWSER_TARGET="chrome")
+        # its own agent session: its own current tab, and the cleanup closes only the tabs this run opened
+        env.update(PROVENANCE_BROWSER_HOME=CHROME_HOME, PROVENANCE_BROWSER_TARGET="chrome",
+                   PROVENANCE_BROWSER_SESSION=f"bench-{tag}-{config}-{task}-{rid}")
         tabs_before = chrome_tabs()
     elif config in ("pb", "pbx"):
         home = tempfile.mkdtemp(prefix="pbh_home_")
@@ -246,11 +332,15 @@ def run_one(ht, suite, config, task, tag):
                 "downloaded files it prints. " + NOFETCH + SUFFIX + "\n\n<skill>\n" + skill() + "\n</skill>")
         cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--no-chrome",
                "--disallowedTools", "WebFetch,WebSearch,Agent,Task", "--permission-mode", "bypassPermissions"]
+        cmd += ["--max-turns", str(turns)] if turns else []
     elif config == "cic":
         full = prompt + " Use the Claude in Chrome browser tools; you may read downloaded files from disk. " + \
             NOFETCH + SUFFIX
         cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--chrome",
                "--permission-mode", "bypassPermissions"]
+        if suite in OPEN_WEB:  # same restriction as pb: the browser is the only way to the web
+            cmd += ["--disallowedTools", "WebFetch,WebSearch,Agent,Task"]
+        cmd += ["--max-turns", str(turns)] if turns else []
         tabs_before = chrome_tabs()
     else:
         cmd = [CODEX, "exec", "--json", "--skip-git-repo-check", "--ephemeral",
@@ -274,13 +364,9 @@ def run_one(ht, suite, config, task, tag):
             tabs_before = chrome_tabs()
         cmd.append(full)
     t0 = time.time()
-    try:
-        p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=900,
-                           stdin=subprocess.DEVNULL)
-        out, timed_out = p.stdout, False
-    except subprocess.TimeoutExpired as e:
-        out, timed_out = (e.stdout.decode() if isinstance(e.stdout, bytes) else e.stdout or ""), True
-    dur = time.time() - t0
+    out, timed_out, session_secs = run_agent(cmd, work, env, getattr(ht, "TIMEOUT", 900))
+    wall = time.time() - t0
+    dur = session_secs if session_secs else wall
     os.makedirs(TX, exist_ok=True)
     with open(os.path.join(TX, f"{tag}-{config}-{task}-{rid}.jsonl"), "w") as f:
         f.write(out)
@@ -288,29 +374,38 @@ def run_one(ht, suite, config, task, tag):
     calls, names, viol, result, tok_in, tok_out, cost = parse(out, config)
     m = re.search(r"ANSWER:.*", result, re.S)
     ans = m.group(0) if m else (result.strip().splitlines() or [""])[-1]
-    ok, why = ht.check(rid, result)
+    if suite in OPEN_WEB:  # the benchmark's LLM judge reads the whole trajectory, not just the answer
+        ok, why, score, jd = ht.check(rid, result, out)
+    else:
+        (ok, why), score, jd = ht.check(rid, result), None, {}
     ok = ok and bool(result)
     if home:
         subprocess.run(["provenance-browser", "stop"], env=env, capture_output=True, timeout=60)
         shutil.rmtree(home, ignore_errors=True)
     closed = 0
-    if config in ("cic", "cxc") or (config in ("pb", "pbx") and suite in CHROME_SUITES):
+    if config in ("pb", "pbx") and suite in CHROME_SUITES:
+        closed = close_session_tabs(env)
+    elif suite in OPEN_WEB and config == "cic":
+        closed = close_cic_tabs(tabs_before, env)
+    elif config in ("cic", "cxc"):
         closed = close_new_tabs(tabs_before, ("127.0.0.1:", "localhost:") + getattr(ht, "DOMAINS", ()), rid)
-        if config in ("pb", "pbx"):
-            closed += close_agent_tabs(env, getattr(ht, "DOMAINS", ()))
     for f in glob.glob(os.path.expanduser(f"~/Downloads/*-{rid}*.csv")):  # Chrome's downloads from this run only
         os.remove(f)
     shutil.rmtree(work, ignore_errors=True)
     rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tag": tag, "config": config, "task": task,
            "model": CODEX_MODEL + "@" + CODEX_EFFORT if config in CODEX_CFGS else MODEL,
            "ok": ok, "tokens": tok_in + tok_out, "tok_in": tok_in, "tok_out": tok_out, "tool_calls": calls,
-           "tools": names, "violations": viol, "secs": round(dur), "timed_out": timed_out, "cost": cost}
+           "tools": names, "violations": viol, "secs": round(dur), "wall": round(wall), "timed_out": timed_out,
+           "cost": cost}
+    if suite in OPEN_WEB:
+        rec.update(score=round(score or 0, 3), judge=getattr(ht, "JUDGE", ""), judge_tokens=jd.get("judge_tokens", 0),
+                   week_pct=week_pct(out))
     detail = dict(rec, suite=suite, rid=rid, answer=ans[:200].replace(os.path.expanduser("~"), "~"), why=why[:300],
-                  tabs_closed=closed)
+                  tabs_closed=closed, judge_detail=jd)
     with LOG_LOCK:
         os.makedirs(RESULTS, exist_ok=True)
         with open(runs_file(suite), "a") as f:
-            f.write(json.dumps({k: rec[k] for k in KEEP}) + "\n")
+            f.write(json.dumps({k: rec[k] for k in KEEP if k in rec}) + "\n")
         with open(os.path.join(TASK_DIR, "runs_detail.jsonl"), "a") as f:  # private: answers and verdicts
             f.write(json.dumps(detail) + "\n")
         print(f"{config:3} {task:8} ok={ok!s:5} tok={rec['tokens']:>9,} calls={calls:>3} secs={rec['secs']:>4} "
@@ -377,9 +472,14 @@ def main(argv):
     todo, reps, tag = pos or list(ht.SUITES[suite]), int(opts.get("reps", 1)), opts.get("tag", "dev")
 
     def worker(cfg):
+        # open-web suites: cic starts half way down the list, so the two configs aren't on the same site at once
+        order = todo[len(todo) // 2:] + todo[:len(todo) // 2] if suite in OPEN_WEB and cfg == "cic" else todo
+        stop = float(os.environ.get("BENCH_STOP_WEEK_PCT") or 101)  # usage cap: stop once the 7-day window hits it
         for _ in range(reps):
-            for t in todo:
-                run_one(ht, suite, cfg, t, tag)
+            for t in order:
+                if (run_one(ht, suite, cfg, t, tag).get("week_pct") or 0) >= stop:
+                    print(f"{cfg}: stopping, seven-day usage at or above {stop}%", flush=True)
+                    return
 
     ths = [threading.Thread(target=worker, args=(c,)) for c in opts.get("configs", "pb,cic").split(",")]
     for th in ths:
