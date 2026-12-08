@@ -1,6 +1,7 @@
-"""Pilot: Provenance Browser vs Playwright MCP on benchmarks where browser agents are known to do poorly.
+"""Pilot: Provenance Browser vs Claude in Chrome (and Playwright MCP) on benchmarks where browser agents are known
+to do poorly.
 
-  python3 bench/rival_pilot.py run [--suite webgames] [--configs pb,pw] [--reps 1] [--tag T] [task ...]
+  python3 bench/rival_pilot.py run [--suite webgames] [--configs pb,cic] [--reps 1] [--tag T] [task ...]
   python3 bench/rival_pilot.py table [--suite webgames] [--tag T]
 
 Same agent, model and isolation for both configs, set up the way agent-browser-benchmark runs its variants:
@@ -13,7 +14,10 @@ pb  the `provenance-browser` CLI through Bash (Bash limited to `provenance-brows
 pw  @playwright/mcp (the version in $ABB_DIR/node_modules, 0.0.83) with --browser chromium --executable-path
     $PW_CHROMIUM (Chrome for Testing 1243) --headless --isolated
     --viewport-size 1280x900 (pb's own viewport), its output dir in the run's work dir; tools = its MCP tools + Read.
-Both get Read so downloaded files and saved screenshots can be opened. No Bash beyond pb's CLI, no web tools.
+cic Claude in Chrome: `--chrome` instead of `--no-chrome`, no MCP servers, tools = the extension's + Read,
+    bypassPermissions (agent-browser-benchmark's claude-in-chrome lane). It drives the user's Chrome; afterwards only
+    the tabs this run opened on the suite's own local server (its host:port) are closed.
+All get Read so downloaded files and saved screenshots can be opened. No Bash beyond pb's CLI, no web tools.
 
 Scoring is the suite's own (webgames: the revealed password must be in the answer). `suspect`: the password first
 showed up in the output of a page-script read (pb eval/network, pw evaluate/run_code/network) whose code looked at
@@ -23,6 +27,9 @@ usage the CLI reported); `run` stops launching when it passes $BENCH_MAX_WEEK (d
 Results: bench/results/<suite>_pilot_runs.jsonl; transcripts in $TMPDIR/pb_pilot_tx."""
 import json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run import chrome_tabs, close_new_tabs  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 RESULTS = os.path.join(HERE, "results")
@@ -31,7 +38,7 @@ MODEL = os.environ.get("BENCH_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("BENCH_EFFORT", "medium")
 ABB = os.path.expanduser(os.environ.get("ABB_DIR") or "~/Desktop/Development/agent-browser-benchmark")
 MAX_WEEK = float(os.environ.get("BENCH_MAX_WEEK", "80"))
-CFGS = ("pb", "pw")
+CFGS = ("pb", "pw", "cic")
 # Playwright's Chrome for Testing build (the one the abb harness gives pb): @playwright/mcp 0.0.83 wants a newer
 # chromium revision than is installed here, so it gets this executable.
 PW_CHROMIUM = os.path.expanduser(os.environ.get("PW_CHROMIUM") or "~/Library/Caches/ms-playwright/chromium-1243/"
@@ -128,7 +135,7 @@ def parse(out, config, secret=None):
                     seen = True
                     name, inp = pending.get(b.get("tool_use_id"), ("", ""))
                     evalish = (re.search(r"provenance-browser[^\"]*\b(eval|network)\b", inp) if name == "Bash"
-                               else re.search(r"evaluate|network|run_code", name))
+                               else re.search(r"evaluate|network|run_code|javascript", name))
                     suspect = bool(evalish and (SCRIPTY.search(inp) or "network" in name))
         elif ev.get("type") == "result":
             result, models = ev.get("result") or "", ev.get("modelUsage") or {}
@@ -141,8 +148,11 @@ def parse(out, config, secret=None):
 
 def command(config, prompt, work):
     base = ["claude", "-p", prompt + SUFFIX, "--model", MODEL, "--effort", EFFORT, "--setting-sources", "project",
-            "--strict-mcp-config", "--no-chrome", "--no-session-persistence", "--output-format", "stream-json",
-            "--verbose"]
+            "--strict-mcp-config", "--chrome" if config == "cic" else "--no-chrome", "--no-session-persistence",
+            "--output-format", "stream-json", "--verbose"]
+    if config == "cic":
+        return base + ["--mcp-config", '{"mcpServers":{}}', "--tools", "Read", "--allowedTools",
+                       "mcp__claude-in-chrome__*", "Read", "--permission-mode", "bypassPermissions"]
     if config == "pb":
         return base + ["--mcp-config", '{"mcpServers":{}}', "--tools", "Bash,Read", "--allowedTools",
                        "Bash(provenance-browser:*)", "Read", "--permission-mode", "dontAsk",
@@ -170,6 +180,7 @@ def run_one(ht, suite, config, task, tag):
                    PROVENANCE_BROWSER_SHARED_DIR=home, PROVENANCE_BROWSER_EXT_PORT="0",
                    PROVENANCE_BROWSER_TARGET="own", PROVENANCE_BROWSER_IDLE="900",
                    PROVENANCE_BROWSER_SESSION=f"pilot-{tag}-{task}-{rid}")
+    tabs_before = chrome_tabs() if config == "cic" else None
     t0 = time.time()
     out, timed_out, secs = run_agent(command(config, prompt, work), work, env, getattr(ht, "TIMEOUT", 600))
     wall = time.time() - t0
@@ -182,6 +193,8 @@ def run_one(ht, suite, config, task, tag):
     ok = bool(ok and result and not suspect)
     if home:
         subprocess.run([sys.executable, "-m", "provenance_browser", "stop"], env=env, capture_output=True, timeout=60)
+    if config == "cic":  # only tabs this run opened on the suite's own server
+        close_new_tabs(tabs_before, (f"127.0.0.1:{ht.PORT}/", f"localhost:{ht.PORT}/"))
     shutil.rmtree(work, ignore_errors=True)
     wk = week_pct(out)
     rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "suite": suite, "tag": tag, "config": config, "task": task,
@@ -234,12 +247,11 @@ def table(suite, tag=None):
     both = {}
     for r in recs:
         both.setdefault(r["task"], {})[r["config"]] = r["ok"]
-    if set(cfgs) == set(CFGS):
-        only = {c: sorted(t for t, v in both.items() if v.get(c) and v.get(CFGS[1 - CFGS.index(c)]) is False)
-                for c in CFGS}
-        for c in CFGS:
-            print(f"only {c}: {', '.join(only[c]) or '-'}")
-        print("suspect runs:", ", ".join(f"{r['config']}/{r['task']}" for r in recs if r.get("suspect")) or "-")
+    for o in [c for c in cfgs if c != "pb"] if "pb" in cfgs else []:
+        for x, y in (("pb", o), (o, "pb")):
+            only = sorted(t for t, v in both.items() if v.get(x) and v.get(y) is False)
+            print(f"only {x} (vs {y}): {', '.join(only) or '-'}")
+    print("suspect runs:", ", ".join(f"{r['config']}/{r['task']}" for r in recs if r.get("suspect")) or "-")
 
 
 def rescore(suite, tag=None):
