@@ -185,8 +185,8 @@ def history_lines(steps, with_response, obs_chars=OBS_CHARS):
         lines = []
         for st in steps:
             parts = []
-            if with_response and st["response"]:
-                parts.append("Response: " + _clip(st["response"], 1500))
+            if with_response and st["response"]:  # the final answer (last step) is the deliverable: never clipped
+                parts.append("Response: " + (st["response"].strip() if st is steps[-1] else _clip(st["response"], 1500)))
             parts.append("Action: " + st["action"])
             obs = _clip(st["obs"], obs_chars) if st["obs"].strip() else ""
             if st["n_images"]:
@@ -379,12 +379,30 @@ def make_suite(name, judge):
 LIMITS = {"om2w": {"TIMEOUT": 900, "MAX_TURNS": 60}, "odysseys": {"TIMEOUT": 2700, "MAX_TURNS": 100}}
 
 
+def secs(rs):
+    """Mean wall time; runs whose clock includes a system sleep (secs > TIMEOUT + 10 min) are left out."""
+    ok = [r["secs"] for r in rs if r["secs"] <= 2700 + 600]
+    return f"{sum(ok) / len(ok):.0f}" if ok else "-"
+
+
 def report(suite, tags=("ph1",)):
     """Markdown summary: per config pass rate (95% Wilson CI), mean rubric score (Odysseys), tokens, calls, secs,
     by level; then a per-task pass table (passes / runs)."""
     sys.path.insert(0, HERE)
     from run import load, wilson
     recs = [r for r in load(list(tags), suite) if r["config"] in ("pb", "cic")]
+    # balanced: per task, each config contributes the same number of runs (its earliest), so a partial extra rep on
+    # one side can't tilt the pooled rates; the extra runs stay in the log
+    keep = []
+    for t in {r["task"] for r in recs}:
+        by = {c: [r for r in recs if r["config"] == c and r["task"] == t] for c in ("pb", "cic")}
+        n = min(len(v) for v in by.values())
+        for v in by.values():
+            keep += v[:n]
+    dropped = len(recs) - len(keep)
+    recs = keep
+    if dropped:
+        print(f"({dropped} unpaired extra runs left out)\n")
     lv = lambda t: {"e": "easy", "m": "medium", "h": "hard"}[t[0]]
     cfgs = [c for c in ("pb", "cic") if any(r["config"] == c for r in recs)]
     print(f"| {suite} | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |")
@@ -398,8 +416,9 @@ def report(suite, tags=("ph1",)):
             lo, hi = wilson(k, n)
             print(f"| {c} {level} | {n} | {k}/{n} = {k / n:.0%} | {lo:.0%}-{hi:.0%} | "
                   f"{sum(r.get('score', 0) for r in rs) / n:.2f} | {sum(r['tokens'] for r in rs) / n:,.0f} | "
-                  f"{sum(r['tool_calls'] for r in rs) / n:.1f} | {sum(r['secs'] for r in rs) / n:.0f} |")
-    if len(cfgs) == 2:  # paired by task: pass-rate difference with a task-level bootstrap CI, and a sign test
+                  f"{sum(r['tool_calls'] for r in rs) / n:.1f} | {secs(rs)} |")
+    if len(cfgs) == 2 and any(r["config"] == "pb" for r in recs) and {r["task"] for r in recs if r["config"] == "pb"} & {
+            r["task"] for r in recs if r["config"] == "cic"}:  # paired by task: pass-rate difference with a task-level bootstrap CI, and a sign test
         tasks_ = sorted({r["task"] for r in recs})
         rate = {(c, t): [r["ok"] for r in recs if r["config"] == c and r["task"] == t] for c in cfgs for t in tasks_}
         both = [t for t in tasks_ if rate["pb", t] and rate["cic", t]]
@@ -429,11 +448,66 @@ def report(suite, tags=("ph1",)):
         print(f"| {t} | " + " | ".join(cells) + " |")
 
 
+def rejudge(suite, tag, first=None):
+    """Re-judge every run of SUITE/TAG from its saved transcript with the current judge and rewrite its record in
+    bench/results (ok, score, judge_tokens); the old and new verdicts go to the private detail log."""
+    sys.path.insert(0, HERE)
+    import importlib
+    import run as R
+    ht = importlib.import_module(suite + "_tasks")
+    rf = R.runs_file(suite)
+    recs = [json.loads(l) for l in open(rf)]
+    det = {}
+    for l in open(os.path.join(R.TASK_DIR, "runs_detail.jsonl")):
+        d = json.loads(l)
+        if d.get("suite") == suite and d.get("tag") == tag and "rid" in d:
+            det.setdefault((d["config"], d["task"], d["time"]), d)
+    todo, seen = [], {}
+    for r in recs:  # optionally only each config's first N runs of the tag (e.g. the ones judged before a fix)
+        if r["tag"] == tag and (first is None or seen.get(r["config"], 0) < int(first)):
+            seen[r["config"]] = seen.get(r["config"], 0) + 1
+            todo.append(r)
+
+    def one(r):
+        d = det.get((r["config"], r["task"], r["time"]))
+        path = d and os.path.join(R.TX, f"{tag}-{r['config']}-{r['task']}-{d['rid']}.jsonl")
+        if not path or not os.path.exists(path):
+            return r, None
+        out = open(path).read()
+        _, _, final = steps_from_transcript(out)
+        rid, _ = ht.new_run(r["task"])
+        ok, why, score, jd = ht.check(rid, final, out)
+        return r, dict(ok=bool(ok and final), score=round(score or 0, 3), judge_tokens=jd.get("judge_tokens", 0),
+                       why=why, jd=jd, rid=d["rid"])
+
+    with ThreadPoolExecutor(2) as ex:
+        res = list(ex.map(one, todo))
+    with open(os.path.join(R.TASK_DIR, "runs_detail.jsonl"), "a") as f:
+        for r, n in res:
+            if n is None:
+                print("no transcript:", r["config"], r["task"], r["time"])
+                continue
+            f.write(json.dumps(dict(suite=suite, tag=tag, config=r["config"], task=r["task"], time=r["time"],
+                                    rid=n["rid"], rejudged=True, old_ok=r["ok"], ok=n["ok"], score=n["score"],
+                                    judge_detail=n["jd"])) + "\n")
+            print(f"{r['config']:3} {r['task']} {r['ok']!s:5} -> {n['ok']!s:5} score {r.get('score')} -> {n['score']}")
+            r.update(ok=n["ok"], score=n["score"], judge_tokens=n["judge_tokens"], rejudged=True)
+    new = {(r["tag"], r["config"], r["task"], r["time"]): r for r in todo}
+    recs = [json.loads(l) for l in open(rf)]  # re-read: a bench run may have appended meanwhile
+    recs = [new.get((r["tag"], r["config"], r["task"], r["time"]), r) for r in recs]
+    with open(rf + ".tmp", "w") as f:
+        for r in recs:
+            f.write(json.dumps(r) + "\n")
+    os.replace(rf + ".tmp", rf)
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["subsets"]:
         subsets(sys.argv[2])
     elif sys.argv[1:2] == ["report"]:  # report SUITE [TAG,...]
         report(sys.argv[2], tuple((sys.argv[3] if len(sys.argv) > 3 else "ph1").split(",")))
+    elif sys.argv[1:2] == ["rejudge-results"]:  # rejudge-results SUITE TAG [FIRST_N_PER_CONFIG]
+        rejudge(sys.argv[2], sys.argv[3], *sys.argv[4:5])
     elif sys.argv[1:2] == ["rejudge"]:  # rejudge a saved transcript: rejudge SUITE TASK TRANSCRIPT
         sys.path.insert(0, HERE)
         import importlib

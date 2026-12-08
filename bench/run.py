@@ -456,9 +456,12 @@ def main(argv):
     def worker(cfg):
         # open-web suites: cic starts half way down the list, so the two configs aren't on the same site at once
         order = todo[len(todo) // 2:] + todo[:len(todo) // 2] if suite in OPEN_WEB and cfg == "cic" else todo
+        stop = float(os.environ.get("BENCH_STOP_WEEK_PCT") or 101)  # usage cap: stop once the 7-day window hits it
         for _ in range(reps):
             for t in order:
-                run_one(ht, suite, cfg, t, tag)
+                if (run_one(ht, suite, cfg, t, tag).get("week_pct") or 0) >= stop:
+                    print(f"{cfg}: stopping, seven-day usage at or above {stop}%", flush=True)
+                    return
 
     ths = [threading.Thread(target=worker, args=(c,)) for c in opts.get("configs", "pb,cic").split(",")]
     for th in ths:
