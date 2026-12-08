@@ -47,6 +47,13 @@ updating never breaks pairing. Keep it when you fork; drop it only in the Web St
   are refused. The debugger methods it may call are allow-listed (no cookie or storage reads). A badge, an in-page
   glow and Chrome's debugging bar show while it acts. Cancel on that bar, or Stop in the popup, pauses it.
 
+## Privacy and the Web Store
+
+Privacy policy: <https://yufanwang07.github.io/provenance-browser/privacy/> (source `site/privacy/index.html`, served
+from the `gh-pages` branch). The extension collects nothing and talks only to the daemon on `127.0.0.1`. Store
+packaging, icons and listing media: `python3 .github/scripts/ext_store.py` (`check`, `zip`, `icons`, `images`); the
+listing text and permission justifications are in `.github/assets/extension/store/LISTING.md`.
+
 ## Text first, pictures only when needed
 
 Snapshots and diffs are plain text. Controls without a name (icon buttons) are listed with the text of their row,

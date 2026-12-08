@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Provenance Browser Bridge icon, 16 and 32 px: the same mark with heavier strokes, no glow, pixel-aligned -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2c33"/><stop offset="1" stop-color="#0d0e11"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#ffbf4d"/><stop offset="0.5" stop-color="#ff8f1f"/><stop offset="1" stop-color="#d8560a"/>
+    </radialGradient>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="url(#tile)"/>
+  <circle cx="16" cy="16" r="13" fill="url(#sun)"/>
+  <g fill="none" stroke="#140d07" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9.5 10.5 L14 15 L9.5 19.5"/>
+    <path d="M16.5 20.5 H22"/>
+  </g>
+</svg>
