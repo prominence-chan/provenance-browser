@@ -14,7 +14,8 @@ def fresh_modules(home):
     """provenance_browser configured for `home` (config is read at import)."""
     for k in [k for k in os.environ if k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))]:
         del os.environ[k]
-    os.environ.update(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_EXT_PORT=str(PORT))
+    os.environ.update(PROVENANCE_BROWSER_HOME=home, PROVENANCE_BROWSER_EXT_PORT=str(PORT),
+                      PROVENANCE_BROWSER_SHARED_DIR=os.path.join(os.path.dirname(home), "pb_shared_" + os.path.basename(home)))
     for m in [m for m in sys.modules if m.startswith("provenance_browser")]:
         del sys.modules[m]
     if SRC not in sys.path:
@@ -214,6 +215,7 @@ class SharedBridge(unittest.TestCase):
         for b in self.bridges:
             b.close()
         shutil.rmtree(self.home, ignore_errors=True)
+        shutil.rmtree(os.environ["PROVENANCE_BROWSER_SHARED_DIR"], ignore_errors=True)
         time.sleep(0.3)
 
     def bridge(self):
@@ -345,6 +347,7 @@ class TabOwnership(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.home, ignore_errors=True)
+        shutil.rmtree(os.environ["PROVENANCE_BROWSER_SHARED_DIR"], ignore_errors=True)
 
     def run_as(self, session, cmd, *args, **opts):
         return self.t.run(cmd, list(args), {"_session": session, "quiet": True, **opts})
@@ -412,6 +415,26 @@ class TabOwnership(unittest.TestCase):
         self.assertEqual(t2.owner.get(tb), "B")
         with self.assertRaisesRegex(self.cb.UserError, "another agent session"):
             t2.run("close", [str(ta)], {"_session": "B"})
+
+    def test_owners_are_shared_between_daemons_of_different_state_folders(self):
+        ta = int(self.run_as("A", "open", "https://a.example/1").split()[1])
+        a_cid = self.t.cids[ta]
+        # another daemon (other HOME, same machine-wide owner map) driving the same Chrome through the relay
+        other_home = tempfile.mkdtemp(prefix="pb_o2_", dir="/tmp")
+        try:
+            self.cb.cfg.HOME = other_home
+            t2 = self.cb.ChromeTarget(FakeBridge(self.chrome))
+            with self.assertRaisesRegex(self.cb.UserError, "has no tab in the user's Chrome yet"):
+                t2.run("text", [], {"_session": "B", "quiet": True})
+            p2 = t2.ids[a_cid]
+            with self.assertRaisesRegex(self.cb.UserError, "belongs to another agent session"):
+                t2.run("close", [str(p2)], {"_session": "B"})
+            # a client that names no session gets the newest tab nobody owns (the user's dragged one), never A's
+            out = t2.run("text", [], {"quiet": True})
+            self.assertIn("user.example/dragged", out)
+            self.assertIn(a_cid, self.chrome.tabs)
+        finally:
+            shutil.rmtree(other_home, ignore_errors=True)
 
 
 if __name__ == "__main__":

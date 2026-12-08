@@ -27,7 +27,7 @@ let pairing = null;              // {sock, code} while a pairing offer waits for
 const shownCodes = new Set();    // offers whose approval page was already opened
 const attached = new Set();
 const logs = new Map();          // tabId -> {console: [], net: Map(requestId -> entry)}
-const events = {newTabs: [], downloads: []};
+const events = {newTabs: [], downloads: [], openers: {}};
 const glowAt = new Map();        // tabId -> last time the glow was (re)shown
 let idleTimer = null;
 
@@ -119,7 +119,7 @@ async function addToGroup(tab) {
   await chrome.tabGroups.update(gid, {title: GROUP_TITLE, color: 'orange'});
 }
 function info(t) { return {id: t.id, title: t.title || '', url: t.pendingUrl || t.url || '', active: t.active,
-                           status: t.status}; }
+                           status: t.status, opener: t.openerTabId ?? null}; }
 async function waitLoad(tabId, timeout = 15000) {
   const end = Date.now() + timeout;
   await sleep(150);
@@ -151,11 +151,16 @@ chrome.tabs.onCreated.addListener(async tab => {
   try {
     const groups = await ourGroups();
     const ours = id => groups.some(g => g.id === id);
-    if (ours(tab.groupId)) { events.newTabs.push(tab.id); return; }
+    if (ours(tab.groupId)) {
+      events.newTabs.push(tab.id);
+      if (tab.openerTabId != null) events.openers[tab.id] = tab.openerTabId;
+      return;
+    }
     if (tab.openerTabId == null) return;
     const opener = await chrome.tabs.get(tab.openerTabId);
     if (!ours(opener.groupId)) return;
     events.newTabs.push(tab.id);
+    events.openers[tab.id] = tab.openerTabId;  // the daemon gives the popup to the session that owns the opener
     await chrome.tabs.group({tabIds: [tab.id], groupId: opener.groupId});
   } catch (e) {}
 });
@@ -169,9 +174,11 @@ chrome.downloads.onChanged.addListener(async d => {
 
 // ------------------------------------------------------------------ page scripts + debugger
 async function call(tabId, fn, arg, frameIds) {
+  // injectImmediately: don't wait for every frame (an ad that never finishes loading) to reach document_idle
   const target = frameIds ? {tabId, frameIds} : {tabId, allFrames: true};
-  await chrome.scripting.executeScript({target, files: ['page.js']});
-  const res = await chrome.scripting.executeScript({target, func: (n, a) => globalThis.__bpy[n](a), args: [fn, arg ?? null]});
+  await chrome.scripting.executeScript({target, files: ['page.js'], injectImmediately: true});
+  const res = await chrome.scripting.executeScript({target, func: (n, a) => globalThis.__bpy[n](a), args: [fn, arg ?? null],
+                                                   injectImmediately: true});
   return res.map(r => ({frameId: r.frameId, result: r.result === undefined ? null : r.result}));
 }
 async function attach(tabId) {
@@ -304,6 +311,18 @@ const OPS = {
       finally { if (prev && prev.id !== tabId) await chrome.tabs.update(prev.id, {active: true}).catch(() => {}); }
     }
   },
+  // a whole mouse sequence in one op: sent back to back (CDP keeps their order) instead of one round trip each,
+  // and capped, since Chrome holds trusted mouse input for a hidden tab instead of answering
+  async mouse({tabId, events: evs}) {
+    await usableTab(tabId);
+    await glow(tabId);
+    await attach(tabId);
+    const cap = ms => new Promise(r => setTimeout(() => r('timeout'), ms));
+    const sent = (evs || []).map(e => chrome.debugger.sendCommand({tabId}, 'Input.dispatchMouseEvent', e).then(() => 'ok'));
+    const res = await Promise.race([Promise.all(sent), cap(1500 + 150 * sent.length)]);
+    return {done: res !== 'timeout'};
+  },
+  async reload() { setTimeout(() => chrome.runtime.reload(), 100); return true; },
   async logs({tabId, kind, clear}) {
     await ourTab(tabId);
     const b = bucket(tabId);
@@ -389,7 +408,8 @@ async function onMessage(sock, token, cnonce, raw) {
       res = {type: 'res', id: m.id, ok: false, error: String((e && e.message) || e)};
     }
     if (events.newTabs.length || events.downloads.length) {
-      res.events = {newTabs: events.newTabs.splice(0), downloads: events.downloads.splice(0)};
+      res.events = {newTabs: events.newTabs.splice(0), downloads: events.downloads.splice(0), newTabOpeners: events.openers};
+      events.openers = {};
     }
     try { sock.send(JSON.stringify(res)); } catch (e) {}
   }

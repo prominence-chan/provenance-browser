@@ -175,6 +175,9 @@ class OwnTarget(Target):
             self.sessions[pid] = self.ctx.new_cdp_session(self.pages[pid])
         return self.sessions[pid].send(method, params or {})
 
+    def main_eval(self, pid, js, timeout=10):
+        return self.pages[pid].evaluate(js)
+
     def settle(self, pid, secs=8.0):
         page = self.pages.get(pid)
         if page is None:
@@ -338,6 +341,7 @@ class OwnTarget(Target):
 
     def _landed(self, pid, status, opts):
         self.views.pop(pid, None)
+        self.quiet(pid, cap=3.0, hold=0.5)
         if opts.get("no-snap") or opts.get("quiet"):
             self.baseline(pid)
             lines = [self.head(pid)] + ([status] if status else [])
@@ -484,7 +488,7 @@ class OwnTarget(Target):
             loc, desc = self.locate(pid, page, where)
             loc.scroll_into_view_if_needed()
             y, h = page.evaluate("[Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - innerHeight)]")
-        page.wait_for_timeout(300)
+        self.quiet(pid, cap=1.5, hold=0.3)
         self.wait_busy(pid, 3)
         what = f"scrolled {where}: {round(100 * y / h) if h else 100}% down"
         if opts.get("quiet") or opts.get("no-snap"):
@@ -513,8 +517,14 @@ class OwnTarget(Target):
         what = args[0].strip()
         t = float(opts.get("timeout") or cfg.DEFAULT_TIMEOUT) * 1000
         if re.fullmatch(r"\d+(\.\d+)?", what):
-            page.wait_for_timeout(min(float(what), 120000))
-            return f"waited {what} ms"
+            ms = min(float(what), 120000)
+            if opts.get("fixed"):
+                page.wait_for_timeout(ms)
+                return f"waited {ms:g} ms"
+            took = self.quiet(pid, cap=ms / 1000, hold=0.6)
+            return (f"waited {took:.1f}s (page settled; a fixed wait is rarely needed: `wait text=...` waits for "
+                    "something specific, --fixed sleeps the whole time)" if took < ms / 1000 - 0.05 else
+                    f"waited {ms:g} ms (the page was still changing)")
         try:
             if what.startswith("text="):
                 page.get_by_text(what[5:].strip('"'), exact=False).first.wait_for(timeout=t)

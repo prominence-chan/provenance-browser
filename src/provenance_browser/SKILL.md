@@ -5,7 +5,7 @@ description: "The default browser for any web task; use it instead of Claude in 
 
 # provenance-browser
 
-Use this for browsing, page testing and web forms rather than other browser tools. Persistent daemon; tabs, logins, and element refs survive across calls. Output is text-first: viewport elements with refs (`e12`), then incremental diffs (`+` new, `~` changed, `-` gone). Actions auto-wait for navigation and loading indicators — skip extra `wait`/`snapshot` calls.
+Use this for browsing, page testing and web forms rather than other browser tools. Persistent daemon; tabs, logins, and element refs survive across calls. Output is text-first: viewport elements with refs (`e12`), then incremental diffs (`+` new, `~` changed, `-` gone). `open` and actions wait for navigation, loading indicators and late content (up to ~3 s) — never add `wait <ms>` or `sleep`; to wait for something specific use `wait text=...` or `wait <css>`.
 
 ## Commands
 
@@ -19,6 +19,10 @@ provenance-browser batch "open en.wikipedia.org" "type 'find=search box' 'Ada Lo
 
 Chain known steps with `batch` (stops on error, prints final diff).
 Other commands: `find "<words>"`, `select <t> <opt>` (native/custom dropdowns and autocomplete fields: opens or types, clicks the option), `check|uncheck <t>` (idempotent), `press <key> [t]`, `hover`, `drag <from> <to>` (prints the new list order), `scroll [down|up|top|bottom|N%|t] [--until "text"]` (pages or scrollable lists), `wait <ms|text=...>`, `snapshot [--all|--diff]`, `screenshot [--region x0,y0,x1,y1] [--marks]`, `view shot#N`, `eval "<js>"`, `back`, `reload`, `tabs`, `tab <id>`, `close`, `console --errors`, `network --failed`, `download <ref|url>`, `status`. Full reference: `provenance-browser help all`.
+
+## Tabs
+
+Each agent session has its own tabs: `open` reuses your current tab or opens a new one, never another session's or the user's (`tabs` marks those; `--tab N` uses one explicitly). `close --all` closes only the tabs you opened. In the user's Chrome your tabs stay in the background; if a page stays blank or media must play, `tab N --show`.
 
 ## Targets & Vision
 
