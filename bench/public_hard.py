@@ -416,6 +416,22 @@ def balanced(suite, tags=("ph1",)):
     return keep, len(recs) - len(keep)
 
 
+def paired(recs):
+    """Per-task pass-rate difference pb - cic over tasks both ran: (per-task diffs, mean, bootstrap 95% CI lo, hi,
+    tasks pb better, tasks cic better, two-sided sign test p)."""
+    tasks_ = sorted({r["task"] for r in recs})
+    rate = {(c, t): [r["ok"] for r in recs if r["config"] == c and r["task"] == t] for c in ("pb", "cic") for t in tasks_}
+    both = [t for t in tasks_ if rate["pb", t] and rate["cic", t]]
+    d = [sum(rate["pb", t]) / len(rate["pb", t]) - sum(rate["cic", t]) / len(rate["cic", t]) for t in both]
+    rng = random.Random(0)
+    boots = sorted(sum(rng.choice(d) for _ in d) / len(d) for _ in range(10000)) if d else [0] * 10000
+    wins, losses = sum(x > 0 for x in d), sum(x < 0 for x in d)
+    from math import comb
+    n_ = wins + losses
+    p = min(1.0, 2 * sum(comb(n_, i) for i in range(min(wins, losses) + 1)) / 2 ** n_) if n_ else 1.0
+    return d, sum(d) / max(len(d), 1), boots[250], boots[9749], wins, losses, p
+
+
 def report(suite, tags=("ph1",)):
     """Markdown summary: per config pass rate (95% Wilson CI), mean rubric score (Odysseys), tokens, calls, secs,
     by level; then a per-task pass table (passes / runs)."""
@@ -440,18 +456,9 @@ def report(suite, tags=("ph1",)):
                   f"{sum(r['tool_calls'] for r in rs) / n:.1f} | {secs(rs)} |")
     if len(cfgs) == 2 and any(r["config"] == "pb" for r in recs) and {r["task"] for r in recs if r["config"] == "pb"} & {
             r["task"] for r in recs if r["config"] == "cic"}:  # paired by task: pass-rate difference with a task-level bootstrap CI, and a sign test
-        tasks_ = sorted({r["task"] for r in recs})
-        rate = {(c, t): [r["ok"] for r in recs if r["config"] == c and r["task"] == t] for c in cfgs for t in tasks_}
-        both = [t for t in tasks_ if rate["pb", t] and rate["cic", t]]
-        d = [sum(rate["pb", t]) / len(rate["pb", t]) - sum(rate["cic", t]) / len(rate["cic", t]) for t in both]
-        rng = random.Random(0)
-        boots = sorted(sum(rng.choice(d) for _ in d) / len(d) for _ in range(10000)) if d else [0]
-        wins, losses = sum(x > 0 for x in d), sum(x < 0 for x in d)
-        from math import comb
-        n_ = wins + losses
-        p = min(1.0, 2 * sum(comb(n_, i) for i in range(min(wins, losses) + 1)) / 2 ** n_) if n_ else 1.0
-        print(f"\npaired over {len(d)} tasks: pb - cic pass rate {sum(d) / max(len(d), 1):+.1%} "
-              f"(bootstrap 95% CI {boots[250]:+.1%} to {boots[9749]:+.1%}); tasks pb better {wins}, cic better {losses}, "
+        d, mean, lo, hi, wins, losses, p = paired(recs)
+        print(f"\npaired over {len(d)} tasks: pb - cic pass rate {mean:+.1%} "
+              f"(bootstrap 95% CI {lo:+.1%} to {hi:+.1%}); tasks pb better {wins}, cic better {losses}, "
               f"sign test p = {p:.2f}")
         print("cost per run: " + ", ".join(
             f"{c} ${sum(r.get('cost', 0) for r in recs if r['config'] == c) / sum(r['config'] == c for r in recs):.2f}"

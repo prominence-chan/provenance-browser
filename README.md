@@ -233,6 +233,8 @@ Our own suites tie on success (every config is near 100%), so the open question 
 changes the success rate where frontier agents actually fail. Two public live-web benchmarks, chosen because they
 were the fastest to run unattended: public task files, an LLM judge with a published prompt, and no accounts.
 
+<p align="center"><img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks-public-hard.svg" alt="Online-Mind2Web and Odysseys, Provenance Browser vs Claude in Chrome: pass rate with 95% interval, paired difference, tokens, dollars and time per run" width="100%"></p>
+
 - [Online-Mind2Web](https://github.com/OSU-NLP-Group/Online-Mind2Web) (arXiv 2504.01382): 300 tasks on 136 live
   sites, judged by WebJudge. The HF dataset is gated, but the same 300 tasks are mirrored ungated in
   [microsoft/fara](https://github.com/microsoft/fara).
@@ -437,7 +439,8 @@ Online-Mind2Web run and 245k per Odysseys run.
 
 `python3 bench/run.py run --suite om2w --configs pb,cic --reps 2 --tag T` (or `--suite odysseys`); then
 `python3 bench/public_hard.py report om2w T`. Needs `PB_CHROME_HOME` pointing at the daemon the extension is
-connected to. `python3 bench/public_hard.py subsets SRC` rebuilds the subsets from the two task files.
+connected to. `python3 bench/public_hard.py subsets SRC` rebuilds the subsets from the two task files;
+`python3 bench/chart_public_hard.py` redraws the graphic from bench/results.
 
 ## Why it's built this way
 
