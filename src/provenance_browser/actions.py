@@ -11,6 +11,9 @@ from .vision import POINT_RE, VisionMixin
 
 ACTIONS = {"click", "type", "select", "check", "uncheck", "hover", "press", "drag", "upload", "download", "scroll"}
 EXPECT_CHANGE = {"click", "check", "uncheck", "select", "drag"}
+MEDIA_WORDS = {"print": ("media", "print"), "screen": ("media", ""), "dark": ("prefers-color-scheme", "dark"),
+               "light": ("prefers-color-scheme", "light"), "reduced-motion": ("prefers-reduced-motion", "reduce"),
+               "reset": None}
 READS = {"snapshot", "text", "find", "eval", "screenshot", "view", "tabs", "console", "network", "downloads",
          "status"}
 
@@ -884,6 +887,34 @@ class Target(VisionMixin):
         pid = self.pid_for(opts)
         entries, note = self.get_logs(pid, "console", bool(opts.get("clear")))
         return (note + "\n" if note else "") + fmt_logs("console", entries, opts)
+
+    def cmd_media(self, args, opts):
+        """CSS media emulation through CDP (Emulation.setEmulatedMedia): `print` / `screen` switch the media type
+        (matchMedia('print') and @media print rules follow, and the page's change listeners fire), `dark` / `light`
+        set prefers-color-scheme, `reset` drops both. Kept per tab and combined, e.g. print + dark."""
+        want = [a.lower() for a in args]
+        if not want or any(a not in MEDIA_WORDS for a in want):
+            raise UserError("usage: media print|screen|dark|light|reduced-motion|reset   (CSS media emulation for "
+                            "this tab: print = the page's print version)")
+        pid = self.pid_for(opts)
+        st = self.__dict__.setdefault("media_state", {}).setdefault(pid, {})
+        for a in want:
+            if a == "reset":
+                st.clear()
+            else:
+                key, val = MEDIA_WORDS[a]
+                st[key] = val
+        feats = [{"name": k, "value": v} for k, v in st.items() if k != "media"]
+        before = self.url_of(pid)
+        try:
+            self.cdp(pid, "Emulation.setEmulatedMedia", {"media": st.get("media", ""), "features": feats})
+        except Exception as e:
+            if "isn't allowed" in str(e):
+                raise UserError("the Chrome extension is older than this CLI and can't switch media: reload it at "
+                                "chrome://extensions (or use --target own)")
+            raise
+        now = ", ".join(f"{k} {v}".replace("media ", "") for k, v in st.items() if v) or "screen (no emulation)"
+        return self.after(pid, before, f"media: {now}", opts)
 
     def cmd_network(self, args, opts):
         pid = self.pid_for(opts)

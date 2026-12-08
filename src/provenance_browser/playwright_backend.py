@@ -1,6 +1,6 @@
 """The private browser: a Playwright Chromium with its own persistent profile (headless by default, headed for a
 human to sign in once), or any Chrome started with --remote-debugging-port (--cdp)."""
-import collections, json, os, re, urllib.request
+import collections, json, os, re, urllib.parse, urllib.request
 
 from . import config as cfg
 from .actions import PCT_RE, REF_RE, Target, covered_msg, refuse_sensitive, scroll_arg
@@ -72,6 +72,13 @@ class OwnTarget(Target):
         def on_request(req):
             net = logs["network"]
             net[req] = {"method": req.method, "url": req.url, "type": req.resource_type}
+            if req.method not in ("GET", "HEAD", "OPTIONS"):
+                try:
+                    body = req.post_data
+                except Exception:  # not text
+                    body = f"({len(req.post_data_buffer or b'')} bytes, binary)"
+                if body:
+                    net[req]["body"] = body[:4000]
             while len(net) > 300:
                 net.popitem(last=False)
 
@@ -610,7 +617,26 @@ class OwnTarget(Target):
         return "\n".join(files[-20:]) or f"no downloads yet ({cfg.DOWNLOADS})"
 
     def cmd_cookies(self, args, opts):
-        sub = args[0] if args else "export"
+        sub = args[0] if args else "list"
+        if sub == "list" or (sub not in ("export", "import") and len(args) == 1):  # `cookies example.com` lists too
+            domain = (args[1] if sub == "list" and len(args) > 1 else "" if sub == "list" else sub).lstrip(".").lower()
+            if not domain:
+                pid, page = self.page(opts.get("tab"))
+                domain = (urllib.parse.urlsplit(page.url).hostname or "").lower()
+            cookies = [c for c in self.ctx.cookies() if not domain or c["domain"].lstrip(".").lower() == domain
+                       or c["domain"].lstrip(".").lower().endswith("." + domain)
+                       or domain.endswith("." + c["domain"].lstrip(".").lower())]
+            if not cookies:
+                return f"no cookies for {domain or 'any site'} in this (own) browser"
+            lines = [f"{len(cookies)} cookies for {domain or 'every site'} (this private browser's own, HttpOnly "
+                     "included):"]
+            for c in cookies:
+                flags = [f for f, on in (("HttpOnly", c.get("httpOnly")), ("Secure", c.get("secure"))) if on]
+                if c.get("sameSite"):
+                    flags.append(f"SameSite={c['sameSite']}")
+                lines.append(f"{c['name']}={clip(c['value'], 300)}  ({c['domain']}{c.get('path', '')}"
+                             + (", " + ", ".join(flags) if flags else "") + ")")
+            return "\n".join(lines)
         if sub == "export":
             domain = (args[1] if len(args) > 1 else "").lstrip(".").lower()
             cookies = [c for c in self.ctx.cookies()
@@ -621,7 +647,7 @@ class OwnTarget(Target):
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as f:
                 json.dump(cookies, f, indent=1)
-            return f"exported {len(cookies)} cookies to {path} (secrets: don't print or share this file)"
+            return f"exported {len(cookies)} cookies to {path} (file mode 600: it holds session tokens)"
         if sub == "import":
             if len(args) < 2:
                 raise UserError("usage: cookies import <file>")
@@ -633,7 +659,7 @@ class OwnTarget(Target):
             cookies = [{k: c[k] for k in keep if k in c} for c in cookies]
             self.ctx.add_cookies(cookies)
             return f"imported {len(cookies)} cookies"
-        raise UserError("usage: cookies export [domain] [--file F] | cookies import <file>")
+        raise UserError("usage: cookies [list] [domain] | cookies export [domain] [--file F] | cookies import <file>")
 
     def cmd_login(self, args, opts):
         if not args:

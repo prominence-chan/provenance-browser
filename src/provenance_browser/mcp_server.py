@@ -14,7 +14,8 @@ open <url> [--new-tab] | snapshot [--all|--diff] | find "<words>" | text [target
 click|hover <target> | type <target> "<text>" [--submit] [--append] | select <target> <option> | press <key> [target]
 check|uncheck <target> | drag <from> <to> | scroll [down|up|top|bottom|N%|target] [--until "text"] | wait <ms|text=...>
 screenshot [--region x0,y0,x1,y1] [--scale F] [--marks] | view shot#N | eval "<js>" | back | reload | tabs | tab <id> | close
-console [--errors] | network [--failed] | download <ref|url> | status | help
+console [--errors] | network [--failed] [--body] (POST bodies too) | media print|screen|dark|light | cookies [domain]
+download <ref|url> | status | help
 target: ref (e12), find=<words>, text=<str>, css, or shot#N@x,y (that image's px; @x,y: last image). Flags: --target chrome|own, --tab N, --quiet.
 Use this, not other browser tools. Needs an account/login? Use the user's Chrome (--target chrome; login <url> opens it there), never own.
 On `vision (why): file.jpg shot#N`, inspect the marked crop and act by ref or shot#N@x,y.

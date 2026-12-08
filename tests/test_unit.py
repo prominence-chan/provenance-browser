@@ -69,6 +69,16 @@ class Snapshot(unittest.TestCase):
         self.assertIn("no lines with", snapshot.grep_text(text, "zebra"))
         self.assertIn("2008", snapshot.grep_text(text, "zebra|surveyed"))
 
+    def test_network_shows_request_bodies(self):
+        entries = [{"method": "GET", "url": "http://x/seed", "type": "fetch", "status": 200},
+                   {"method": "POST", "url": "http://x/sync", "type": "fetch", "status": 204,
+                    "body": '{"syncId": "AB12",\n "pad": "' + "z" * 600 + '"}'}]
+        out = snapshot.fmt_logs("network", entries, {})
+        self.assertIn('POST 204 fetch http://x/sync\n    body: {"syncId": "AB12", "pad"', out)
+        self.assertLess(len(out), 500)  # the start of a long body
+        self.assertIn("z" * 600, snapshot.fmt_logs("network", entries, {"body": True}))
+        self.assertNotIn("body:", snapshot.fmt_logs("network", entries[:1], {}))
+
 
 class Parsing(unittest.TestCase):
     def test_parse_globals_values_and_bools(self):

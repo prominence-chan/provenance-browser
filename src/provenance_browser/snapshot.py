@@ -435,7 +435,10 @@ def fmt_logs(kind, entries, opts):
                 continue
             status = f"FAILED({e['failed']})" if e.get("failed") else str(st or "…")
             size = f" {e['bytes'] // 1024}k" if (e.get("bytes") or 0) >= 10240 else ""
-            out.append(f"{e.get('method', 'GET')} {status} {e.get('type', '')}{size} {clip(u, 140)}".replace("  ", " "))
+            line = f"{e.get('method', 'GET')} {status} {e.get('type', '')}{size} {clip(u, 140)}".replace("  ", " ")
+            if e.get("body"):  # the request body (POST/PUT...): full with --body, else the start of it
+                line += "\n    body: " + clip(re.sub(r"\s+", " ", e["body"]), 4000 if opts.get("body") else 300)
+            out.append(line)
     older = max(0, len(out) - n)
     out = out[-n:]
     if older:

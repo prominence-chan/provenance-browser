@@ -19,7 +19,8 @@ chrome.storage.local.get(['group', 'setupCmd']).then(c => {
 const VERSION = chrome.runtime.getManifest().version;
 const CDP_ALLOWED = new Set(['Runtime.evaluate', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
   'Page.captureScreenshot', 'Page.getLayoutMetrics', 'DOM.setFileInputFiles', 'DOM.getBoxModel', 'DOM.describeNode',
-  'Accessibility.getFullAXTree', 'Accessibility.getPartialAXTree', 'Emulation.setFocusEmulationEnabled']);
+  'Accessibility.getFullAXTree', 'Accessibility.getPartialAXTree', 'Emulation.setFocusEmulationEnabled',
+  'Emulation.setEmulatedMedia']);
 const LOG_CAP = 300;
 
 let ws = null, authed = false, state = 'starting', detail = '', retry = 1000, timer = null, lastCmd = 0;
@@ -209,7 +210,14 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
   } else if (method === 'Log.entryAdded') {
     push({t: Date.now(), level: p.entry.level, text: (p.entry.text || '').slice(0, 2000), at: p.entry.url || ''});
   } else if (method === 'Network.requestWillBeSent') {
-    b.net.set(p.requestId, {t: Date.now(), method: p.request.method, url: p.request.url, type: p.type || ''});
+    const e = {t: Date.now(), method: p.request.method, url: p.request.url, type: p.type || ''};
+    let body = p.request.postData;  // newer Chrome: postDataEntries (base64 bytes) instead
+    if (body === undefined && p.request.postDataEntries) {
+      try { body = new TextDecoder().decode(Uint8Array.from(
+        p.request.postDataEntries.map(x => x.bytes ? atob(x.bytes) : '').join(''), c => c.charCodeAt(0))); } catch (err) {}
+    }
+    if (body) e.body = body.slice(0, 4000);
+    b.net.set(p.requestId, e);
     if (b.net.size > LOG_CAP) b.net.delete(b.net.keys().next().value);
   } else if (method === 'Network.responseReceived') {
     const e = b.net.get(p.requestId);
