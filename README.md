@@ -126,36 +126,55 @@ tasks (inbox, checkout, signup, popups, a ledger, booking); 3 runs per task.
 | suite | Provenance Browser | Claude in Chrome | fewer tokens | Provenance Browser (Codex) | Codex in Chrome | fewer tokens |
 |---|---|---|---|---|---|---|
 | MiniWoB++ (12 tasks) | 35/36 · 166k · 5.6 calls · 26 s | 35/36 · 385k · 13.9 calls · 52 s | **2.3×** | 35/36 · 124k · 6.0 · 22 s | 36/36 · 281k · 7.1 · 28 s | **2.3×** |
-| WebVoyager (6 tasks, live) | 18/18 · 156k · 4.9 calls · 26 s | 18/18 · 391k · 13.0 calls · 62 s | **2.5×** | 17/18 · 94k · 4.7 · 21 s | 18/18 · 327k · 7.4 · 30 s | **3.5×** |
+| WebVoyager (6 tasks, live) | 18/18 · 156k · 4.9 calls · 26 s | 18/18 · 391k · 13.0 calls · 62 s | **2.5×** | 18/18 · 130k · 5.3 · 35 s | 18/18 · 327k · 7.4 · 30 s | **2.5×** |
 | Realistic tasks (10, private) | 30/30 · 278k · 9.0 calls · 48 s | 30/30 · 716k · 29.5 calls · 99 s | **2.6×** | 28/30 · 151k · 8.0 · 25 s | 29/30 · 401k · 10.5 · 37 s | **2.7×** |
+
+### Public hard benchmarks
+
+Two public live-web benchmarks where frontier agents still fail, run read-only in the user's own Chrome with each
+benchmark's own judge (on Claude Sonnet 5.5). [Online-Mind2Web](https://github.com/OSU-NLP-Group/Online-Mind2Web)
+(arXiv 2504.01382): 300 tasks on 136 live sites, judged by WebJudge; a seeded 29-task subset stratified by its
+difficulty levels, 2 runs each. [Odysseys](https://github.com/ljang0/Odysseys) (arXiv 2604.24964): 200 long-horizon
+tasks from real browsing sessions, scored by rubric; pass = every rubric item passes; a seeded 30-task subset, 41
+runs. Claude Code with Claude Opus 5.5 against Claude in Chrome.
+
+<p align="center"><img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks-public-hard.svg" alt="Online-Mind2Web and Odysseys, Provenance Browser vs Claude in Chrome: pass rate with 95% interval, paired difference, tokens, dollars and time per run" width="100%"></p>
+
+| benchmark | Provenance Browser | Claude in Chrome | paired difference |
+|---|---|---|---|
+| Online-Mind2Web (29 tasks × 2) | 55/58 = 95% · 367k tok · $0.31 · 79 s | 52/58 = 90% · 532k tok · $0.52 · 62 s | +5.2 pts (−3.4 to +17.2) |
+| Odysseys (30 tasks, 41 runs) | 28/41 = 68% · 2.95M tok · $1.45 · 382 s | 27/41 = 66% · 3.20M tok · $1.75 · 325 s | −3.3 pts (−20 to +13) |
 
 ### agent-browser-benchmark
 
-[agent-browser-benchmark](https://github.com/umutc/agent-browser-benchmark) (Umut Celik) runs Claude Code with Claude
-Opus 5.5 through browser tools on 36 local fixture tasks (22 single-skill probes, 8 realistic tasks, 5 bug hunts, a
-baseline), checked against what the fixture server received. The first five rows are their published numbers; the
-last is our run of Provenance Browser in their harness.
+[agent-browser-benchmark](https://github.com/umutc/agent-browser-benchmark) (Umut Celik): Claude Code with Claude
+Opus 5.5 through each browser tool on local fixture tasks (single-skill probes, 8 realistic tasks, 5 bug hunts, a
+baseline), checked against what the fixture server received. The other five rows are the author's published runs;
+Provenance Browser ran in the same harness. The print-media and request-body probes are left out for every harness,
+leaving 20 probes and 125 scored runs each.
 
-| Variant | Probes solid | Passed (all runs) | Median time | Median input tokens | Fixed context | Cost, 134 runs |
+<p align="center"><img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks-abb.svg" alt="agent-browser-benchmark, Provenance Browser vs Claude in Chrome, Playwright MCP on Chrome and WebKit, Orca and Safari MCP: runs passed with 95% interval, median tokens, cost and median time" width="100%"></p>
+
+| Variant | Probes solid | Passed | Median time | Median input tokens | Fixed context | Cost, all runs |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude in Chrome | 20/22 | 126/131 | 26 s | 122k | 15.7k | $22.5 |
-| Playwright MCP · Chrome | 22/22 | 131/131 | 13 s | 57k | 10.6k | $10.9 |
-| Orca browser | 20/22 | 126/131 | 13 s | 33k | 6.4k | $14.9 |
-| Safari MCP | 21/22 | 127/131 | 13 s | 38k | 8.5k | $10.7 |
-| Playwright MCP · WebKit | 22/22 | 131/131 | 13 s | 57k | 10.6k | $11.6 |
-| **Provenance Browser** (our run) | 22/22 | 131/131 | 12 s | 28k | 7.0k | $6.1 |
+| **Provenance Browser** | 20/20 | 125/125 | 13 s | **29k** | 6.9k | **$6.1** |
+| Claude in Chrome | 19/20 | 122/125 | 26 s | 121k | 15.7k | $21.4 |
+| Playwright MCP · Chrome | 20/20 | 125/125 | 13 s | 57k | 10.6k | $10.6 |
+| Orca browser | 19/20 | 123/125 | 13 s | 33k | 6.4k | $14.3 |
+| Safari MCP | 19/20 | 121/125 | 13 s | 38k | 8.5k | $10.2 |
+| Playwright MCP · WebKit | 20/20 | 125/125 | 14 s | 57k | 10.6k | $11.1 |
 
-### WebGames (pilot)
+### WebGames
 
 [WebGames](https://github.com/convergence-ai/webgames) ([arXiv 2502.18356](https://arxiv.org/abs/2502.18356)):
 browser challenges built to be easy for people and hard for agents (canvas, charts, drag, timing, print, file
-download, menus; the paper had humans at 95.7%, Claude Computer-Use at 35.3%). A seeded 27-task subset stratified by
-its levels, served locally and scored by the password each challenge reveals; Claude Opus 5.5, one run per task.
+download, menus). A seeded 27-task subset stratified by its difficulty levels, served locally and scored by the
+password each challenge reveals; Claude Code with Claude Opus 5.5, one run per task.
 
-| tool | passed (95% CI) | median tokens | median time | calls per run | cost, 27 runs |
+| tool | passed (95% CI) | easy / medium / hard | median tokens | median time | cost, 27 runs |
 | --- | --- | --- | --- | --- | --- |
-| **Provenance Browser** | 26/27 (82–99%) | 54k | 23 s | 8.9 | $2.79 |
-| Playwright MCP | 26/27 (82–99%) | 60k | 16 s | 7.0 | $2.41 |
+| **Provenance Browser** | **26/27** (82–99%) | 12/12 · 6/6 · 8/9 | **47k** | 24 s | **$3.16** |
+| Claude in Chrome | 22/27 (63–92%) | 10/12 · 4/6 · 8/9 | 137k | 31 s | $5.09 |
 
 Per-task tables, misses, setup and how to rerun: [bench/RESULTS.md](bench/RESULTS.md).
 
