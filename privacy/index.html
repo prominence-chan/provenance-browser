@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy Policy: Provenance Browser Bridge (Chrome extension)</title>
+<meta name="description" content="Privacy policy of the Provenance Browser Bridge Chrome extension: no data collected, nothing sent to the developer or third parties; it talks only to Provenance Browser on your own computer (127.0.0.1).">
+<link rel="icon" type="image/png" sizes="32x32" href="../icon32.png">
+<style>
+:root{--ink:#1a1c21;--muted:#5d6370;--line:#e5e7ec;--accent:#e8700f;--soft:#fff5ec}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:760px;margin:0 auto;padding:44px 22px 64px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+header img{width:52px;height:52px}
+h1{font-size:28px;line-height:1.2;letter-spacing:-.01em;margin:0}
+.meta{color:var(--muted);font-size:14.5px;margin:14px 0 26px}
+h2{font-size:19px;margin:34px 0 8px;padding-top:6px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:20px 0 4px}
+p,li{margin:8px 0}
+ul{padding-left:22px}
+.summary{background:var(--soft);border:1px solid #ffd9b8;border-radius:10px;padding:14px 18px}
+.summary p{margin:6px 0}
+table{border-collapse:collapse;width:100%;font-size:14.5px;margin:10px 0}
+th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:8px 8px 8px 0}
+th{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+td:first-child{font-weight:600;width:24%}
+code{background:#f3f4f6;border-radius:4px;padding:1px 5px;font:13.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+a{color:#b5550a}
+footer{margin-top:40px;color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<header><img src="../icon128.png" alt=""><h1>Privacy Policy: Provenance Browser Bridge</h1></header>
+<p class="meta">Effective date: December 8, 2026 · Applies to the Chrome extension <b>Provenance Browser Bridge</b>
+(Chrome Web Store item <code>akefafggmbcmmkipdjndjlldcalkfbfj</code>), version 0.3.2 and later · Published by the
+open-source <a href="https://github.com/yufanwang07/provenance-browser">Provenance Browser</a> project</p>
+
+<div class="summary">
+<p><b>In short:</b> the extension collects no data. It does not send anything to the developer or to any third
+party, it has no analytics, telemetry, ads or tracking, and the developer runs no servers that receive data from
+it.</p>
+<p>Its only connection is a local WebSocket to the Provenance Browser program that you run on your own computer, at
+<code>ws://127.0.0.1</code> (port 18765 by default). It connects only after you approve a pairing code, and it only
+works in tabs inside its own <b>Provenance</b> tab group.</p>
+</div>
+
+<h2>What the extension is</h2>
+<p>Provenance Browser is a free, open-source command-line tool and MCP server that you install and run on your own
+computer. AI agents that you run (for example Claude Code or Codex) use it to browse the web. The extension is the
+bridge between that local program and your Chrome: it lets the program open and operate web pages in a dedicated
+tab group of your Chrome, so the agent can use the sites you are already signed in to. That is the extension's
+single purpose. Without the local program running and paired, the extension does nothing except try to reconnect to
+it on <code>127.0.0.1</code>.</p>
+
+<h2>What the extension accesses, and why</h2>
+<p>Everything below is handled on your computer. It is passed only to the Provenance Browser program on the same
+computer, over <code>127.0.0.1</code>, when that program asks for it.</p>
+<table>
+<tr><th>Data</th><th>What and why</th></tr>
+<tr><td>Tabs in the agent's group</td><td>URL, title, loading state and which tab opened it, for tabs inside the
+Provenance tab group (<code>tabs</code>, <code>tabGroups</code> permissions). Used to open, switch, reload and close
+the agent's tabs and to tell the agent which page it is on. URLs are checked before every action so that the
+extension never works on <code>chrome://</code> pages, extension pages, local files or the Chrome Web Store.</td></tr>
+<tr><td>Other tabs</td><td>When a new tab opens, the extension checks whether it was opened from one of the agent's
+tabs (for example a link with <code>target="_blank"</code>) so the new tab can join the agent's group. It does not
+read, store or send anything about tabs outside the group.</td></tr>
+<tr><td>Page content in the agent's tabs</td><td>Visible text, interactive elements with their roles, names and
+current values, the accessibility tree, layout and screenshots of the tab (<code>scripting</code>,
+<code>debugger</code>, <code>webNavigation</code> and host permissions). Read through the extension's own packaged
+script and an allow-list of Chrome debugger methods, so the agent can read and operate the page. Password field
+values are masked in what the extension reports.</td></tr>
+<tr><td>Actions in the agent's tabs</td><td>Clicks, typing, key presses, scrolling, drag and drop and file uploads,
+sent as real input through the debugger allow-list. File uploads use files on your computer that the local program
+names; the web page then uploads them as it would for any upload you make yourself.</td></tr>
+<tr><td>Scripts the local program runs</td><td>The local program can ask the extension to evaluate JavaScript in
+one of the agent's tabs (for example when your agent runs <code>provenance-browser eval</code>). That code comes from
+your computer, never from a server. It runs inside that page with the page's own access, and its result goes back
+to the local program.</td></tr>
+<tr><td>Console and network summaries</td><td>For agent tabs the debugger is attached to: console messages, and for
+each network request its method, URL, status, content type, size and any error. Request and response bodies and
+headers are not recorded. The last 300 entries per tab are kept in memory only, cleared when the tab closes or the
+extension restarts, and sent to the local program only when it asks (used for debugging pages).</td></tr>
+<tr><td>Downloads</td><td>When the agent asks, the extension downloads a URL with Chrome's download manager
+(<code>downloads</code> permission). It also notices downloads that finish within two minutes of the agent's last
+command and reports their file name, saved path, size and URL to the local program, so the agent can use files its
+clicks downloaded.</td></tr>
+<tr><td>Browser details</td><td>Chrome's user-agent string and the extension's version, sent to the local program
+when it connects.</td></tr>
+<tr><td>Settings</td><td>The pairing token, the local port, the paused/running switch, the tab group name and the
+setup command text, saved in <code>chrome.storage.local</code> on your device (<code>storage</code> permission). They
+are not synced to your Google account. The <code>alarms</code> permission only wakes the extension every 30 seconds
+to reconnect to the local program.</td></tr>
+</table>
+
+<h3>What it does not access</h3>
+<ul>
+<li>It has no <code>cookies</code>, <code>history</code>, <code>bookmarks</code>, identity or browsing-data
+permission, and does not read your cookies, saved passwords, autofill data, bookmarks or browsing history. Its
+debugger allow-list contains no cookie, storage or request-body methods.</li>
+<li>It does not read or act on tabs outside the Provenance tab group, and it refuses <code>chrome://</code> pages,
+extension pages, <code>file://</code> URLs and the Chrome Web Store.</li>
+<li>Pages in the agent's group are ordinary tabs of your Chrome profile, so websites see your signed-in session, as
+they would if you opened them yourself. Script that your local program asks it to run in such a page can see what
+that page's own scripts can see (its content, and any cookies or storage the page itself can read). That result goes
+only to the local program.</li>
+</ul>
+
+<h2>Where the data goes</h2>
+<ul>
+<li><b>Only to Provenance Browser on your computer</b>, over a WebSocket bound to <code>127.0.0.1</code>. The
+extension makes no other network connections of its own (the pages and downloads that the agent opens load from
+their websites, as they would for you), loads no remote code, and sends nothing to the developer or to any third
+party.</li>
+<li><b>Not collected, not sold, not shared.</b> The developer receives no data from the extension. No user data is
+sold or transferred to third parties, used for advertising, used for any purpose unrelated to the extension's single
+purpose, or used to determine creditworthiness or for lending.</li>
+<li><b>After it reaches the local program:</b> Provenance Browser keeps working files (such as screenshots,
+downloads and its log) in <code>~/.provenance-browser</code> on your computer, and returns page text and images to
+the AI agent you are running. Provenance Browser has no telemetry either. If your agent uses a cloud AI model, the
+agent sends what it reads to that model's provider under that provider's terms. That is a choice you make when you
+run the agent, outside this extension.</li>
+</ul>
+<p>The use of information received from the extension adheres to the
+<a href="https://developer.chrome.com/docs/webstore/program-policies/user-data-faq">Chrome Web Store User Data
+Policy</a>, including the Limited Use requirements.</p>
+
+<h2>Security and your control</h2>
+<ul>
+<li>Pairing needs your approval: the extension shows a 4-digit code, and it pairs only if you click Approve and the
+code matches the one in your terminal. Every later connection proves that both sides know the pairing token with an
+HMAC challenge, so the token itself does not cross the connection.</li>
+<li>While the agent acts, you see a badge on the extension icon, a glow around the page and Chrome's "started
+debugging this browser" bar. <b>Stop agent</b> in the popup, or <b>Cancel</b> on that bar, stops it until you
+resume.</li>
+<li>Drag a tab out of the Provenance group to take it back; drag one in to hand it over.</li>
+</ul>
+
+<h2>Retention and deletion</h2>
+<p>There is nothing to delete on any server, because nothing is sent to one. Console and network summaries live in
+memory only. Removing the extension deletes its settings from Chrome. Running <code>provenance-browser unpair</code>
+on your computer revokes the pairing token.</p>
+
+<h2>Children</h2>
+<p>The extension is a developer tool and is not directed to children under 13.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version is published at this address with a new effective date. Its full history
+is in the project's <a href="https://github.com/yufanwang07/provenance-browser">public repository</a>.</p>
+
+<h2>Contact</h2>
+<p>Questions or requests about this policy or the extension: open an issue at
+<a href="https://github.com/yufanwang07/provenance-browser/issues">github.com/yufanwang07/provenance-browser/issues</a>.</p>
+
+<footer>Provenance Browser Bridge · Privacy Policy · effective December 8, 2026</footer>
+</main>
+</body>
+</html>
