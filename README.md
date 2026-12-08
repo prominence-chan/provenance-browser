@@ -274,11 +274,11 @@ and a sign test over tasks where the two differ.
 
 | benchmark | Provenance Browser | Claude in Chrome | paired difference (pb − cic) |
 |---|---|---|---|
-| Online-Mind2Web, 30 tasks × 2 runs | **54/60 = 90%** (80–95%) · 371k tokens · 10.9 calls · 81 s · $0.31 | **53/60 = 88%** (78–94%) · 542k · 20.9 calls · 63 s · $0.53 | +1.7 pts (−8.3 to +13.3), 2 tasks better vs 3 worse, p = 1.0 |
+| Online-Mind2Web, 30 tasks × 2 runs | **57/60 = 95%** (86–98%) · 371k tokens · 10.9 calls · 81 s · $0.31 | **54/60 = 90%** (80–95%) · 542k · 20.9 calls · 63 s · $0.53 | +5.0 pts (−3.3 to +16.7), 2 tasks better vs 1 worse, p = 1.0 |
 | Odysseys, 30 tasks, 41 runs each | **28/41 = 68%** (53–80%) · rubric 0.87 · 2.95M tokens · 50.9 calls · 382 s · $1.45 | **27/41 = 66%** (51–78%) · rubric 0.81 · 3.20M · 55.3 calls · 325 s · $1.75 | −3.3 pts (−20 to +13), 4 tasks better vs 5 worse, p = 1.0 |
 
 **Result: no measurable difference in success.** On both benchmarks the two tools land within a few points of
-each other, and every interval comfortably includes zero. Online-Mind2Web is within one run (54 vs 53 of 60),
+each other, and every interval comfortably includes zero. Online-Mind2Web is within three runs (57 vs 54 of 60),
 Odysseys leans slightly toward Claude in Chrome. Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
 for Opus 4.6, but our subset is read-only and judged by a different model, so the numbers aren't comparable.
 
@@ -298,8 +298,11 @@ Where the misses came from:
   that hits the budget has no final answer and fails every rubric item.
 - **A task the site no longer supports.** m-8ae51035 asks for shared student rooms in Melbourne on student.com,
   which now lists only the US and Canada (Australia was dropped), so it can't be solved as written. It stays in the
-  tables and counts: Provenance Browser 0/2, Claude in Chrome 1/2. The one pass is the judge accepting a correct
-  "none" under WebJudge's empty-result rule. Both tools gave the same answer in every run.
+  tables and counts as a pass for every run that correctly answered "none" (manual verdict, both tools: all 4
+  runs did). The judge had passed 1 of them.
+- **Manual verdicts.** Besides m-8ae51035, one Provenance Browser run of h-f2be37a9 is counted as a pass by hand:
+  it listed the correct May 2027 events, and the judge failed it only because the site's date filter wasn't shown
+  applied. Overridden rows keep the judge's verdict as `judge_ok` and the reason in `manual`.
 - **Everything else.** Partial deliverables the rubric doesn't accept: a candidate list the final answer never
   showed, a product page never opened, a video never played. Bot walls and 403s (sierra.com) hit both tools alike.
 
@@ -307,13 +310,13 @@ Where the misses came from:
 
 | om2w | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 60 | 54/60 = 90% | 80%-95% | 0.90 | 371,068 | 10.9 | 81 |
+| pb all | 60 | 57/60 = 95% | 86%-98% | 0.95 | 371,068 | 10.9 | 81 |
 | pb easy | 16 | 16/16 = 100% | 81%-100% | 1.00 | 199,554 | 6.2 | 41 |
-| pb medium | 28 | 23/28 = 82% | 64%-92% | 0.82 | 394,694 | 11.6 | 107 |
-| pb hard | 16 | 15/16 = 94% | 72%-99% | 0.94 | 501,238 | 14.5 | 77 |
-| cic all | 60 | 53/60 = 88% | 78%-94% | 0.88 | 541,799 | 20.9 | 63 |
+| pb medium | 28 | 25/28 = 89% | 73%-96% | 0.89 | 394,694 | 11.6 | 107 |
+| pb hard | 16 | 16/16 = 100% | 81%-100% | 1.00 | 501,238 | 14.5 | 77 |
+| cic all | 60 | 54/60 = 90% | 80%-95% | 0.90 | 541,799 | 20.9 | 63 |
 | cic easy | 16 | 12/16 = 75% | 51%-90% | 0.75 | 456,036 | 16.7 | 50 |
-| cic medium | 28 | 25/28 = 89% | 73%-96% | 0.89 | 529,225 | 21.7 | 59 |
+| cic medium | 28 | 26/28 = 93% | 77%-98% | 0.93 | 529,225 | 21.7 | 59 |
 | cic hard | 16 | 16/16 = 100% | 81%-100% | 1.00 | 649,567 | 23.6 | 83 |
 
 | odysseys | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
@@ -360,7 +363,7 @@ Online-Mind2Web:
 | m-62c8d970 | 2/2 | 2/2 |
 | m-64b76158 | 1/2 | 2/2 |
 | m-6b2cfae0 | 2/2 | 2/2 |
-| m-8ae51035 † | 0/2 | 1/2 |
+| m-8ae51035 † | 2/2 | 2/2 |
 | m-b1ce968a | 2/2 | 2/2 |
 | m-ba2a469a | 2/2 | 2/2 |
 | m-c7c07ec1 | 2/2 | 2/2 |
@@ -370,10 +373,11 @@ Online-Mind2Web:
 | h-d02d2368 | 2/2 | 2/2 |
 | h-d4fb78b7 | 2/2 | 2/2 |
 | h-f158345f | 2/2 | 2/2 |
-| h-f2be37a9 | 1/2 | 2/2 |
+| h-f2be37a9 | 2/2 ‡ | 2/2 |
 | h-f707d765 | 2/2 | 2/2 |
 
-† No longer solvable: student.com dropped Australia, so there are no Melbourne listings to find.
+† No longer solvable: student.com dropped Australia, so there are no Melbourne listings to find; correct "none" answers counted as passes by hand.
+‡ One run passed by hand (correct events, filter not shown applied).
 
 Odysseys:
 
