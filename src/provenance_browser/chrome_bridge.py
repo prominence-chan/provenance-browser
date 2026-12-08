@@ -80,6 +80,10 @@ SYNTH_REF_JS = r"""(() => { const ref = %s, kind = %s;
   return kind; })()"""
 
 
+OPENS_TABS = {"click", "press", "type", "select", "check", "uncheck", "eval", "drag", "download", "hover", "batch",
+              "open", "login", "back", "forward", "reload"}
+
+
 class ChromeTarget(Target):
     kind = "chrome"
 
@@ -447,7 +451,12 @@ class ChromeTarget(Target):
         new = [p for p in self.new_tabs if p in self.cids]
         for p in new:
             if p not in self.owner:
-                o = self.new_tab_owner(p, self.openers.get(p))
+                op = self.openers.get(p)
+                # without the opener (extension before 0.3.1) a tab that shows up during a read like `tabs` or
+                # `text` was opened by someone else (another agent, the user): only actions claim it
+                if op is None and cmd not in OPENS_TABS:
+                    continue
+                o = self.new_tab_owner(p, op)
                 if o:
                     self.claim(p, o)
         new = [p for p in new if self.mine(p)]

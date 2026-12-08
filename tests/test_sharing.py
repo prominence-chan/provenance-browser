@@ -435,6 +435,14 @@ class TabOwnership(unittest.TestCase):
         self.assertNotEqual(popup, tb)
         self.run_as("A", "close", str(popup))  # A may close it: it's A's
 
+    def test_a_tab_that_appears_during_a_read_isnt_claimed(self):
+        self.run_as("A", "open", "https://a.example/1")
+        self.chrome.add("https://someone.example/else", group=True)  # no opener known (an older extension)
+        self.chrome.events["newTabs"].append(max(self.chrome.tabs))
+        out = self.run_as("B", "tabs")
+        self.assertNotIn("opened new tab", out)
+        self.assertRegex(out, r"someone.example/else \[not opened by an agent here\]")
+
     def test_owners_survive_a_daemon_restart(self):
         ta = int(self.run_as("A", "open", "https://a.example/1").split()[1])
         tb = int(self.run_as("B", "open", "https://b.example/1").split()[1])
