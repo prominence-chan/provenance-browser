@@ -391,22 +391,37 @@ def secs(rs):
     return f"{sum(ok) / len(ok):.0f}" if ok else "-"
 
 
-def report(suite, tags=("ph1",)):
-    """Markdown summary: per config pass rate (95% Wilson CI), mean rubric score (Odysseys), tokens, calls, secs,
-    by level; then a per-task pass table (passes / runs)."""
+# Tasks taken out of the pool (both tools). Their raw rows stay in bench/results; they just aren't reported.
+EXCLUDED = {
+    # student.com dropped Australia (it now lists only the US and Canada), so "shared student rooms in Melbourne"
+    # has no answer on the live site and the task can't be solved as written.
+    "om2w": {"m-8ae51035"},
+}
+
+
+def balanced(suite, tags=("ph1",)):
+    """The reported runs: pb and cic rows of TAGS minus EXCLUDED tasks, balanced so that per task each config
+    contributes the same number of runs (its earliest); a partial extra rep on one side can't tilt the pooled rates,
+    and the extra runs stay in the log. Returns (runs, number of unpaired runs left out). Also used by bench/chart.py."""
     sys.path.insert(0, HERE)
-    from run import load, wilson
-    recs = [r for r in load(list(tags), suite) if r["config"] in ("pb", "cic")]
-    # balanced: per task, each config contributes the same number of runs (its earliest), so a partial extra rep on
-    # one side can't tilt the pooled rates; the extra runs stay in the log
+    from run import load
+    recs = [r for r in load(list(tags), suite) if r["config"] in ("pb", "cic")
+            and r["task"] not in EXCLUDED.get(suite, ())]
     keep = []
-    for t in {r["task"] for r in recs}:
+    for t in sorted({r["task"] for r in recs}):
         by = {c: [r for r in recs if r["config"] == c and r["task"] == t] for c in ("pb", "cic")}
         n = min(len(v) for v in by.values())
         for v in by.values():
             keep += v[:n]
-    dropped = len(recs) - len(keep)
-    recs = keep
+    return keep, len(recs) - len(keep)
+
+
+def report(suite, tags=("ph1",)):
+    """Markdown summary: per config pass rate (95% Wilson CI), mean rubric score (Odysseys), tokens, calls, secs,
+    by level; then a per-task pass table (passes / runs)."""
+    sys.path.insert(0, HERE)
+    from run import wilson
+    recs, dropped = balanced(suite, tags)
     if dropped:
         print(f"({dropped} unpaired extra runs left out)\n")
     lv = lambda t: {"e": "easy", "m": "medium", "h": "hard"}[t[0]]
@@ -438,6 +453,9 @@ def report(suite, tags=("ph1",)):
         print(f"\npaired over {len(d)} tasks: pb - cic pass rate {sum(d) / max(len(d), 1):+.1%} "
               f"(bootstrap 95% CI {boots[250]:+.1%} to {boots[9749]:+.1%}); tasks pb better {wins}, cic better {losses}, "
               f"sign test p = {p:.2f}")
+        print("cost per run: " + ", ".join(
+            f"{c} ${sum(r.get('cost', 0) for r in recs if r['config'] == c) / sum(r['config'] == c for r in recs):.2f}"
+            for c in cfgs))
     print()
     print("| task | " + " | ".join(f"{c} pass" for c in cfgs) + (" | " + " | ".join(f"{c} score" for c in cfgs)
                                                                      if suite == "odysseys" else "") + " |")
