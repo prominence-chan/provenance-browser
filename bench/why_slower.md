@@ -106,3 +106,23 @@ The extension "didn't answer within 30 s" timeouts came from `frames` (`executeS
 frame to reach document_idle, and an ad frame never does) and from `eval` on promises that never settle in a
 background tab (timer throttling, media that won't play there). `frames` now falls back to the main frame after
 12 s, and extension 0.3.1 injects immediately. `eval` is bounded and explains why.
+
+## Rerun of pb's ph1 failures (tag ph2-fix, same judges, user's Chrome)
+
+Only the 23 runs pb failed in ph1 were rerun, one run each (old rows kept).
+- **odysseys: 7/13 pass, up from 0/13.** Every task cic passed and pb failed now passes: h-1f90184f, h-a89f1d8d,
+  h-03328a94, m-e20742e2 and m-0eecee55. h-543918a5 and m-295f11f4 pass too. Still failing:
+  - h-304ff89d and h-54fdb612 hit the 100-turn limit;
+  - e-f979f723 (Walgreens has no such item), h-8e358ff1 (Sierra blocks with a 403) and m-44f1e021 (Temu bot wall)
+    fail with rubric scores of 0.67–0.86.
+- **om2w: 3/10 pass, up from 0/10.** h-f2be37a9 (date filter, a tool failure) and m-6b2cfae0 pass, and m-6174e5dd
+  passes 1 of 2. The rest are site or judge losses: Student.com doesn't cover Melbourne, there is no "two
+  pescatarian diets" page, and the BBB answer is correct but judged incomplete.
+- Speed (session-log spans, `/tmp/pbt/toolsplit.py`):
+  - mouse commands: om2w 7.8 → 1.8 s, odysseys 8.3 → 4.2 s;
+  - fixed waits: odysseys 15.3 → 0.5 per run, om2w 1.1 → 0;
+  - "sent as a page event" fallbacks: 0 in every rerun.
+- Per-run wall time isn't comparable on odysseys. The rerun agents did more work on the hard tasks (scripted loops
+  over YouTube transcripts and NHTSA pages), and two pb runs shared one daemon, which runs commands one at a time.
+  om2w session time is 101 s vs 142 s on the same tasks.
+- No tab losses, extension timeouts or daemon restarts showed up in any rerun transcript.
