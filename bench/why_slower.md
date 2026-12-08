@@ -77,3 +77,32 @@ should also cut the median.
    median tokens.
 3. **Bench hygiene, for honest numbers:** record `result.duration_ms`, or kill the CLI once the result event
    arrives, so background tasks don't count. Raise or document pb's Bash 120 s limit for long loops.
+
+## After the fixes (measured in the user's Chrome, background agent tab)
+
+Root cause of cause 1: agent tabs are background tabs (`document.visibilityState` is `hidden`), and Chrome holds
+trusted mouse input for a hidden page. Every CDP mouse event waited about 5 s and never landed, so every click
+went through two trusted rounds and then the page-event fallback. In a hidden tab, mouse actions now go straight to
+page events. In a visible tab they stay trusted: one extension op per sequence on extension 0.3.1+, capped.
+
+Single commands on a local test page (`/tmp/pbt/timing.py`, CLI wall time, 2 rounds each):
+
+| command | before | after |
+|---|---|---|
+| click (button) | 10.34 s ("sent as a page event") | 0.64 s |
+| click (link that navigates) | 10.37 s | 0.66 s |
+| hover | 5.32 s | 0.64 s |
+| select (native) | 0.35 s | 0.64 s |
+| type | 0.36 s | 0.66 s |
+| scroll | 0.35 s | 0.37 s |
+| open in the same tab | 0.71 s | 1.30 s |
+
+Actions and `open` now include a content-settle wait (no elements added or removed and the same text length for
+0.3–0.5 s, capped at 2.5–3 s). That is the +0.3 s on type/select and the +0.6 s on open, and it replaces the
+agents' fixed `wait 3000`. `wait <ms>` now returns once the page settles.
+Separately, a page that keeps an `aria-busy` element forever (recreation.gov) cost the full 6 s busy wait on every
+action. Waiting now stops once the indicator stays and nothing on the page changes for 1 s.
+The extension "didn't answer within 30 s" timeouts came from `frames` (`executeScript` on all frames waits for every
+frame to reach document_idle, and an ad frame never does) and from `eval` on promises that never settle in a
+background tab (timer throttling, media that won't play there). `frames` now falls back to the main frame after
+12 s, and extension 0.3.1 injects immediately. `eval` is bounded and explains why.

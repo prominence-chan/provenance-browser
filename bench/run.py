@@ -201,20 +201,24 @@ def close_cic_tabs(before, env):
 
 def run_agent(cmd, cwd, env, timeout):
     """Run the agent CLI; stop it once it has printed its result event (a backgrounded shell command or Monitor can
-    keep it alive for minutes after the answer). Returns (stdout, timed_out, session secs from the result event)."""
+    keep it alive for minutes after the answer). Returns (stdout, timed_out, secs until the result event). The
+    result event's own duration_ms covers only the last turn when a background task woke the agent, so it isn't used."""
     import signal
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          stdin=subprocess.DEVNULL, text=True, start_new_session=True)
-    lines, done, session = [], threading.Event(), [None]
+    lines, done, session, t0 = [], threading.Event(), [None], time.time()
 
     def reader():
         for line in p.stdout:
             lines.append(line)
-            if line.startswith('{"type":"result"') or '"type": "result"' in line[:40]:
-                try:
-                    session[0] = json.loads(line).get("duration_ms", 0) / 1000
-                except ValueError:
-                    pass
+            if '"result"' not in line:
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                session[0] = time.time() - t0
                 done.set()
         done.set()
     t = threading.Thread(target=reader, daemon=True)
