@@ -395,10 +395,23 @@ class Target(VisionMixin):
 
     def wait_busy(self, pid, secs=6.0):
         """Give a page that says it's still working ("Loading…", aria-busy, a progressbar) up to `secs` to finish, so
-        the agent sees the result instead of the spinner and doesn't need a separate wait call."""
+        the agent sees the result instead of the spinner and doesn't need a separate wait call. An indicator that
+        stays while nothing on the page changes for a second is decoration (some sites keep an aria-busy element
+        forever): stop waiting on it."""
         end = time.time() + secs
+        last, since = None, time.time()
         try:
             while time.time() < end and self.frame_call(pid, self.main_key(pid), "busy"):
+                try:
+                    n, _, tl = self.main_eval(pid, QUIET_JS, timeout=5)
+                    q = (n, tl)
+                except Exception:
+                    q = None
+                now = time.time()
+                if q is None or q != last:
+                    last, since = q, now
+                elif now - since >= 1.0:
+                    return
                 time.sleep(0.3)
         except Exception:
             pass
