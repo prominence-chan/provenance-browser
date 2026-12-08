@@ -206,18 +206,12 @@ A MiniWoB++ run passes when the page's own verdict on its one submission is a su
 passes to `core.endEpisode` is positive (MiniWoB++'s and BrowserGym's success test). The score the page shows
 afterwards ("0.98") is that reward with MiniWoB's time decay applied, so it is never compared against 1.0.
 
-**Headless vs. a real Chrome.** dictionary.cambridge.org sits behind a Cloudflare bot check that stops a headless
-Chromium but not the user's own Chrome. Run headless, Provenance Browser went 15/18 on WebVoyager with all three
-misses that check, while Claude in Chrome, driving the real Chrome, went 18/18: that measured the browser, not the
-tool. So on live sites the bench now runs Provenance Browser in the same browser as the Chrome tools, the user's
-Chrome through its extension (`--target chrome`); that is the 18/18 above. The Codex column's WebVoyager runs predate
-that change and are still headless; its one miss is the same Cloudflare check. The headless runs stay in
-[bench/results/webvoyager_runs.jsonl](bench/results/webvoyager_runs.jsonl). Average cost per WebVoyager task with
-Claude Opus 5.5: $0.20 vs $0.46.
+Average cost per WebVoyager task with Claude Opus 5.5: $0.20 vs $0.46.
 
-Provenance Browser ran headless on its own Chromium (WebVoyager: the user's Chrome, see above) with
-[SKILL.md](src/provenance_browser/SKILL.md) in the prompt, under both agents (Codex with web search and its browser plugins turned off). Claude in Chrome and Codex in Chrome drove
-a real Chrome: Codex in Chrome is Codex's bundled Chrome plugin (the ChatGPT for Chrome extension, scripted from its
+On WebVoyager all agents drive the user's own Chrome on live sites (Provenance Browser through its extension,
+`--target chrome`); on the other suites Provenance Browser ran headless on its own Chromium. It had
+[SKILL.md](src/provenance_browser/SKILL.md) in the prompt under both agents (Codex with web search and its browser
+plugins turned off). Claude in Chrome and Codex in Chrome drove the user's Chrome: Codex in Chrome is Codex's bundled Chrome plugin (the ChatGPT for Chrome extension, scripted from its
 Node REPL tool); `codex exec` doesn't list bundled plugin skills, so its control-chrome skill went in the prompt the
 same way, and the computer-use plugins were off so it couldn't fall back to driving Chrome with the keyboard. Tokens
 include cached input across the whole session: for Claude, input + cache writes + cache reads + output over every

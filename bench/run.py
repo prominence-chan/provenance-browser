@@ -15,11 +15,9 @@ Claude Code (model $BENCH_MODEL, default Claude Opus 5.5):
 pb   claude -p --no-chrome, WebFetch/WebSearch/Agent off, told to browse only with the `provenance-browser` CLI via
      Bash (SKILL.md appended to the prompt, as if the skill were installed). Own headless target, fresh state dir,
      except on live-site suites (CHROME_SUITES, i.e. webvoyager), where it drives the user's real Chrome through the
-     extension (--target chrome), the same browser cic and cxc use. That's the fair setup there: live sites put bot
-     checks (Cloudflare on dictionary.cambridge.org) in front of a headless Chromium but not of a real Chrome, so a
-     headless-vs-real-Chrome comparison measures the environment, not the tool. Needs the extension connected to the
-     daemon of $PB_CHROME_HOME (default ~/.provenance-browser); the bench leaves that daemon running and closes the
-     tabs the run opened on the task's sites.
+     extension (--target chrome), the same browser cic and cxc use. Needs the extension connected to the daemon of
+     $PB_CHROME_HOME (default ~/.provenance-browser); the bench leaves that daemon running and closes the tabs the
+     run opened on the task's sites.
 cic  claude -p --chrome: default tools plus the Claude in Chrome extension driving the real Chrome.
 
 Codex CLI (`codex exec`, the CLI bundled in ChatGPT.app; model $CODEX_MODEL at $CODEX_EFFORT reasoning, default
@@ -67,10 +65,8 @@ KEEP = ("time", "tag", "config", "task", "model", "ok", "tokens", "tok_in", "tok
 # "hard-iframe2" after a fixture fix. Every row stays in the log.
 # Codex pair (pbx, cxc): every suite from "codex-0.3.2" (3 runs per task each). The Claude pair's public and gate
 # numbers are fixed in bench/chart.py (measured earlier with the fable-bot harness these suites were copied from).
-# Capability (cap, miniwob, webvoyager): 3 runs per task each, Provenance Browser on 0.3.2. WebVoyager pb from
-# "chrome-wv", driving the user's Chrome (CHROME_SUITES); its headless "base-wv" runs (15/18, all three misses a
-# Cloudflare check on dictionary.cambridge.org) stay in the log. pbx's WebVoyager runs predate CHROME_SUITES and are
-# headless (17/18, the one miss the same Cloudflare check).
+# Capability (cap, miniwob, webvoyager): 3 runs per task each, Provenance Browser on 0.3.2. WebVoyager pb and pbx
+# from "chrome-wv" (the user's Chrome, CHROME_SUITES); their earlier headless runs stay in the log.
 CX = {"pbx": ("codex-0.3.2", {}), "cxc": ("codex-0.3.2", {})}
 PUBLISHED = {
     "public": dict(CX),
@@ -78,7 +74,7 @@ PUBLISHED = {
     "hard": {"pb": ("hard-0.3.1d", {}), "cic": ("hard", {"iframe": "hard-iframe2"}), **CX},
     "image": {"pb": ("image-0.3.1", {}), "cic": ("image-0.3.1", {}), **CX},
     "miniwob": {"pb": ("base-mw", {}), "cic": ("base-mw", {}), "pbx": ("base-miniwob", {}), "cxc": ("base-miniwob", {})},
-    "webvoyager": {"pb": ("chrome-wv", {}), "cic": ("base-wv", {}), "pbx": ("base-webvoyager", {}),
+    "webvoyager": {"pb": ("chrome-wv", {}), "cic": ("base-wv", {}), "pbx": ("chrome-wv", {}),
                    "cxc": ("base-webvoyager", {})},
     "cap": {c: ("base-cap", {}) for c in CFGS},
 }
