@@ -387,6 +387,8 @@ class Logins(unittest.TestCase):
         own = actions.signin_note("own", "https://example.com/account", {"password": True, "title": "Acme"})
         self.assertIn("provenance-browser --target chrome open https://example.com/account", own)
         self.assertIn("Don't sign in here", own)
+        self.assertIn("Only if the human gave you this site's username and password", own)  # a test login they gave
+        self.assertIn("--confirmed", own)
         self.assertNotIn("login https", own)
         for url, title in (("https://accounts.google.com/v3/signin/identifier", "Sign in - Google Accounts"),
                            ("https://github.com/login", "GitHub"), ("https://x.io/users/sign_in?next=/", ""),

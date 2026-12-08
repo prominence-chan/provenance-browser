@@ -27,7 +27,7 @@ Each agent session has its own tabs: `open` reuses your current tab or opens a n
 ## Targets & Vision
 
 - `--target chrome|own`: `chrome` = user's logged-in Chrome (own tab group; pair once via `setup chrome`); `own` = private Playwright Chromium with none of the user's logins. Auto-selects `chrome` when paired.
-- Anything that needs an account or login goes through the user's Chrome: `--target chrome`, and `login <url>` opens the page there for the human to sign in. Never sign in on `own`; if a page there asks for a sign-in, retry it with `--target chrome` (not connected: ask the human to run `provenance-browser setup chrome`).
+- Anything that needs an account or login goes through the user's Chrome: `--target chrome`, and `login <url>` opens the page there for the human to sign in. Never sign in on `own` with the user's accounts; if a page there asks for a sign-in, retry it with `--target chrome` (not connected: ask the human to run `provenance-browser setup chrome`). The exception: credentials the human gave you for that site in the task, which you enter where you are (`--confirmed`).
 - `vision (why): /path/crop.jpg`: emitted on errors, no-op actions, canvas/charts, or unnamed controls (<=640 px crop with refs drawn; canvases get a grid labelled in crop pixels). Inspect it, then act by ref or `click shot#N@x,y` (pixels of that picture; bare `@x,y` = the last one; a click on a canvas reports the colour it hit). Prefer `screenshot --region` over full screenshots.
 
 ## Rules

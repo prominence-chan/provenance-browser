@@ -90,9 +90,10 @@ def signin_note(kind, url, info):
                 "in that tab of their Chrome.")
     what = "has a password field (a sign-in?)" if pw else "wants a sign-in"
     return (f"note: this page {what}, and this is the private browser, which has none of the user's logins. Don't "
-            f"sign in here: retry in the user's own Chrome, where they're already logged in: "
-            f"`{cfg.PROG} --target chrome open {url}` (if the extension isn't connected, ask the human to run "
-            f"`{cfg.setup_cmd()}` once). Never type passwords yourself.")
+            f"sign in here with an account of the user's: retry in the user's own Chrome, where they're already "
+            f"logged in: `{cfg.PROG} --target chrome open {url}` (if the extension isn't connected, ask the human to "
+            f"run `{cfg.setup_cmd()}` once). Only if the human gave you this site's username and password and asked "
+            f"you to sign in with them, do it here (`type <ref> '<password>' --confirmed`).")
 
 # A cheap "is the page still changing?" probe: elements added or removed since the page was first probed (a
 # MutationObserver it installs once), the document's readyState, and the length of its text.
