@@ -185,23 +185,6 @@ class ChromeExtension(unittest.TestCase):
         self.assertIn("[error] clicked error", self.b("console", "--errors"))
         self.assertRegex(self.b("network", "--failed"), r"GET 404 \w+ \S*/nope.json")
 
-    def test_06b_media_and_request_body(self):
-        self.b("open", self.base + "/print.html")
-        self.assertIn("PR1NT", self.b("media", "print"))
-        self.assertEqual(self.b("eval", "matchMedia('print').matches").strip(), "true")
-        self.b("media", "reset")
-        self.b("network")  # starts capturing
-        self.b("reload")
-        time.sleep(0.5)
-        self.assertIn('body: {"syncId":"S7NC","client":"web"}', self.b("network", "--filter", "sync"))
-
-    def test_06c_viewport(self):
-        self.b("open", self.base + "/narrow.html")
-        self.assertIn("N4RR0W", self.b("viewport", "400x700"))
-        self.assertEqual(self.b("eval", "innerWidth").strip(), "400")
-        self.b("viewport", "reset")
-        self.assertNotEqual(self.b("eval", "innerWidth").strip(), "400")
-
     def test_07_popup_tab_joins_group(self):
         self.b("open", self.base + "/index.html")
         snap = self.b("snapshot")

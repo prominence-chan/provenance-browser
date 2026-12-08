@@ -38,15 +38,6 @@ document.body.appendChild(p); }, 700);</script>""",
     "captcha.html": """<!doctype html><title>Just a moment...</title>
 <p>Checking if the site connection is secure</p><div class="cf-turnstile" data-sitekey="x"></div>""",
     "file.txt": "hello download\n",
-    "narrow.html": """<!doctype html><title>Offers</title><h1>Offers</h1><p id=o hidden>Phone code: N4RR0W</p>
-<script>const q = matchMedia('(max-width: 480px)'); const f = () => { o.hidden = !q.matches; };
-q.addEventListener('change', f); f();</script>""",
-    "print.html": """<!doctype html><title>Invoice</title><style>.po{display:none}@media print{.po{display:block}}
-@media (prefers-color-scheme: dark){#scheme::after{content:"dark"}}</style><h1>Invoice</h1>
-<p class=po id=po>Print code: <span id=pc>waiting</span></p><p id=scheme>scheme:</p>
-<script>const q = matchMedia('print'); q.addEventListener('change', e => { if (e.matches) pc.textContent = 'PR1NT'; });
-fetch('/sync.json', {method: 'POST', headers: {'content-type': 'application/json'},
-  body: JSON.stringify({syncId: 'S7NC', client: 'web'})});</script>""",
     "long.html": "<!doctype html><title>Long</title><h1>Long page</h1>" + "".join(
         f"<h2>Section {i}</h2>" + "".join(f"<button>Button {i * 10 + j}</button><br>" for j in range(10))
         for i in range(20)),
@@ -306,6 +297,9 @@ class BrowserTool(unittest.TestCase):
         with open(cfile) as f:
             self.assertTrue(any(c["name"] == "k" for c in json.load(f)))
         self.assertIn("imported", self.b("cookies", "import", cfile))
+        self.b("eval", "document.cookie = 'vis=1; path=/'")
+        self.assertRegex(self.b("cookies"), r"(?m)^vis=1  \(127\.0\.0\.1/")
+        self.assertNotIn("secret", out)
 
     def test_08_captcha_flagged(self):
         out = self.b("open", self.base + "/captcha.html")
@@ -380,35 +374,6 @@ class BrowserTool(unittest.TestCase):
         self.assertRegex(net, r"GET 404 fetch \S*/missing.json")
         self.b("console", "--clear")
         self.assertIn("no console messages", self.b("console"))
-
-    def test_14b_media_request_body_cookies(self):
-        self.b("open", self.base + "/print.html")
-        self.assertNotIn("PR1NT", self.b("text"))
-        out = self.b("media", "print")
-        self.assertIn("media: print", out)
-        self.assertIn("PR1NT", out)  # the print-only line comes into view, filled by the page's change listener
-        self.assertEqual(self.b("eval", "matchMedia('print').matches").strip(), "true")
-        self.b("media", "dark")
-        self.assertEqual(self.b("eval", "[matchMedia('print').matches, matchMedia('(prefers-color-scheme: dark)')"
-                                ".matches]").replace(" ", "").strip(), "[true,true]")
-        self.b("media", "reset")
-        self.assertEqual(self.b("eval", "matchMedia('print').matches").strip(), "false")
-        self.assertIn("usage: media", self.b("media", "sideways", ok=False))
-        net = self.b("network", "--filter", "sync")
-        self.assertRegex(net, r'POST \S+ fetch \S*/sync.json\n    body: \{"syncId":"S7NC","client":"web"\}')
-        self.b("eval", "document.cookie = 'vis=1; path=/'")
-        self.assertRegex(self.b("cookies"), r"(?m)^vis=1  \(127\.0\.0\.1/")
-
-    def test_14c_viewport(self):
-        self.b("open", self.base + "/narrow.html")
-        out = self.b("viewport", "400x700")
-        self.assertIn("viewport: 400x700", out)
-        self.assertIn("N4RR0W", out)
-        self.assertEqual(self.b("eval", "innerWidth").strip(), "400")
-        self.assertIn("viewport: 390x844", self.b("viewport", "phone"))
-        self.assertIn("(reset)", self.b("viewport", "reset"))
-        self.assertEqual(self.b("eval", "innerWidth").strip(), "1280")
-        self.assertIn("usage: viewport", self.b("viewport", "huge", ok=False))
 
     def test_15_stale_ref_after_navigation(self):
         self.b("open", self.base + "/index.html")

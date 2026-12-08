@@ -47,13 +47,7 @@ an account or a login goes through the user's Chrome (--target chrome), never th
   {prog} view shot#N                     a picture this tool gave earlier (screenshots and vision crops are kept
                                              under shot#N handles); @x,y then refers to it
   {prog} console [--errors] [--clear] [--max N]           console messages + JS errors
-  {prog} network [--failed] [--filter S] [--clear] [--max N] [--body]   requests: method status type url, and
-                                             the request body of POST/PUT... (its start; --body: all of it)
-  {prog} viewport <w>x<h> | <w> | phone | tablet | reset   resize this tab's viewport (css px; media
-                                             queries and resize listeners follow)
-  {prog} media print|screen|dark|light|reduced-motion|reset   emulate CSS media for this tab (print: the
-                                             page's print version, @media print + matchMedia; dark/light:
-                                             prefers-color-scheme); prints what changed
+  {prog} network [--failed] [--filter S] [--clear] [--max N]   requests: method status type url
   {prog} eval "<js>"                     run JavaScript in the page, print the JSON result
   {prog} back | forward | reload | tabs | tab <id> | close [id] | close --all
                                              each agent session has its own tabs; close only closes this
@@ -119,7 +113,6 @@ HELP = """{prog}: a browser for agents; tabs and refs survive between calls.{run
   check|uncheck <target>         idempotent toggle (safe to batch blind)
   hover <target>   drag <from> <to>   scroll [down|up|N%|target] [--until "text"]
   snapshot [--all]   back   wait <ms|text=...>   eval "<js>"   screenshot [--region ...]   view shot#N
-  network (requests + POST bodies)   console --errors   media print|screen|dark   viewport 400x800   cookies
   batch "<step>" "<step>" ...    several steps in one call; stops on error, prints final diff
 target: ref (e12), find=<words>, text=<str>, css, or shot#N@x,y (pixels of that image; @x,y: the last).
 On `vision (why): <file>.jpg shot#N` (error, no-op, canvas/unnamed icons), Read the crop; act by ref or shot#N@x,y.

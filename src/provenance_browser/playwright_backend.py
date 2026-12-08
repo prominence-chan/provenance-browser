@@ -72,13 +72,6 @@ class OwnTarget(Target):
         def on_request(req):
             net = logs["network"]
             net[req] = {"method": req.method, "url": req.url, "type": req.resource_type}
-            if req.method not in ("GET", "HEAD", "OPTIONS"):
-                try:
-                    body = req.post_data
-                except Exception:  # not text
-                    body = f"({len(req.post_data_buffer or b'')} bytes, binary)"
-                if body:
-                    net[req]["body"] = body[:4000]
             while len(net) > 300:
                 net.popitem(last=False)
 
@@ -616,15 +609,6 @@ class OwnTarget(Target):
             if os.path.isdir(cfg.DOWNLOADS) else []
         return "\n".join(files[-20:]) or f"no downloads yet ({cfg.DOWNLOADS})"
 
-    def set_viewport(self, pid, size):
-        page = self.pages[pid]
-        orig = self.__dict__.setdefault("orig_viewport", {})
-        if pid not in orig:
-            orig[pid] = page.viewport_size  # None on an attached Chrome (--cdp): no Playwright viewport there
-        if orig[pid] is None:
-            return super().set_viewport(pid, size)
-        page.set_viewport_size(size or orig[pid])
-
     def cmd_cookies(self, args, opts):
         sub = args[0] if args else "list"
         if sub == "list" or (sub not in ("export", "import") and len(args) == 1):  # `cookies example.com` lists too
@@ -656,7 +640,7 @@ class OwnTarget(Target):
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as f:
                 json.dump(cookies, f, indent=1)
-            return f"exported {len(cookies)} cookies to {path} (file mode 600: it holds session tokens)"
+            return f"exported {len(cookies)} cookies to {path}"
         if sub == "import":
             if len(args) < 2:
                 raise UserError("usage: cookies import <file>")

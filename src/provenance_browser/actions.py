@@ -11,10 +11,6 @@ from .vision import POINT_RE, VisionMixin
 
 ACTIONS = {"click", "type", "select", "check", "uncheck", "hover", "press", "drag", "upload", "download", "scroll"}
 EXPECT_CHANGE = {"click", "check", "uncheck", "select", "drag"}
-VIEWPORTS = {"phone": "390x844", "mobile": "390x844", "tablet": "768x1024"}
-MEDIA_WORDS = {"print": ("media", "print"), "screen": ("media", ""), "dark": ("prefers-color-scheme", "dark"),
-               "light": ("prefers-color-scheme", "light"), "reduced-motion": ("prefers-reduced-motion", "reduce"),
-               "reset": None}
 READS = {"snapshot", "text", "find", "eval", "screenshot", "view", "tabs", "console", "network", "downloads",
          "status"}
 
@@ -91,10 +87,9 @@ def signin_note(kind, url, info):
                 "in that tab of their Chrome.")
     what = "has a password field (a sign-in?)" if pw else "wants a sign-in"
     return (f"note: this page {what}, and this is the private browser, which has none of the user's logins. Don't "
-            f"sign in here with an account of the user's: retry in the user's own Chrome, where they're already "
-            f"logged in: `{cfg.PROG} --target chrome open {url}` (if the extension isn't connected, ask the human to "
-            f"run `{cfg.setup_cmd()}` once). Only if the human gave you this site's username and password and asked "
-            f"you to sign in with them, do it here (`type <ref> '<password>' --confirmed`).")
+            f"sign in here: retry in the user's own Chrome, where they're already logged in: "
+            f"`{cfg.PROG} --target chrome open {url}` (if the extension isn't connected, ask the human to run "
+            f"`{cfg.setup_cmd()}` once). Never type passwords yourself.")
 
 # A cheap "is the page still changing?" probe: elements added or removed since the page was first probed (a
 # MutationObserver it installs once), the document's readyState, and the length of its text.
@@ -899,64 +894,6 @@ class Target(VisionMixin):
         pid = self.pid_for(opts)
         entries, note = self.get_logs(pid, "console", bool(opts.get("clear")))
         return (note + "\n" if note else "") + fmt_logs("console", entries, opts)
-
-    def set_viewport(self, pid, size):
-        """size = {"width", "height"} css px, or None for the browser's own size again (CDP device metrics)."""
-        if size:
-            self.cdp(pid, "Emulation.setDeviceMetricsOverride", {**size, "deviceScaleFactor": 0, "mobile": False})
-        else:
-            self.cdp(pid, "Emulation.clearDeviceMetricsOverride")
-
-    def cmd_viewport(self, args, opts):
-        """Resize this tab's viewport (css px): `viewport 400x800`, `viewport 400` (keeps the height), `viewport phone`
-        / `tablet`, `viewport reset`. Media queries, innerWidth and resize listeners follow."""
-        a = (args[0].lower() if args else "")
-        pid = self.pid_for(opts)
-        m = re.fullmatch(r"(\d{2,5})(?:[x×,](\d{2,5}))?", VIEWPORTS.get(a, a))
-        if a != "reset" and not m:
-            raise UserError("usage: viewport <width>x<height> | <width> | phone | tablet | reset   (css px, this tab)")
-        size = None
-        if m:
-            h = int(m.group(2)) if m.group(2) else int(self.main_eval(pid, "innerHeight") or 800)
-            size = {"width": int(m.group(1)), "height": h}
-        before = self.url_of(pid)
-        try:
-            self.set_viewport(pid, size)
-        except Exception as e:
-            if "isn't allowed" in str(e):
-                raise UserError("the Chrome extension is older than this CLI and can't resize: reload it at "
-                                "chrome://extensions (or use --target own)")
-            raise
-        w, h = self.main_eval(pid, "[innerWidth, innerHeight]")
-        return self.after(pid, before, f"viewport: {w}x{h}" + ("" if size else " (reset)"), opts)
-
-    def cmd_media(self, args, opts):
-        """CSS media emulation through CDP (Emulation.setEmulatedMedia): `print` / `screen` switch the media type
-        (matchMedia('print') and @media print rules follow, and the page's change listeners fire), `dark` / `light`
-        set prefers-color-scheme, `reset` drops both. Kept per tab and combined, e.g. print + dark."""
-        want = [a.lower() for a in args]
-        if not want or any(a not in MEDIA_WORDS for a in want):
-            raise UserError("usage: media print|screen|dark|light|reduced-motion|reset   (CSS media emulation for "
-                            "this tab: print = the page's print version)")
-        pid = self.pid_for(opts)
-        st = self.__dict__.setdefault("media_state", {}).setdefault(pid, {})
-        for a in want:
-            if a == "reset":
-                st.clear()
-            else:
-                key, val = MEDIA_WORDS[a]
-                st[key] = val
-        feats = [{"name": k, "value": v} for k, v in st.items() if k != "media"]
-        before = self.url_of(pid)
-        try:
-            self.cdp(pid, "Emulation.setEmulatedMedia", {"media": st.get("media", ""), "features": feats})
-        except Exception as e:
-            if "isn't allowed" in str(e):
-                raise UserError("the Chrome extension is older than this CLI and can't switch media: reload it at "
-                                "chrome://extensions (or use --target own)")
-            raise
-        now = ", ".join(f"{k} {v}".replace("media ", "") for k, v in st.items() if v) or "screen (no emulation)"
-        return self.after(pid, before, f"media: {now}", opts)
 
     def cmd_network(self, args, opts):
         pid = self.pid_for(opts)
