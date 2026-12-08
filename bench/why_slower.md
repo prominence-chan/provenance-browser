@@ -115,9 +115,11 @@ Only the 23 runs pb failed in ph1 were rerun, one run each (old rows kept).
   - h-304ff89d and h-54fdb612 hit the 100-turn limit;
   - e-f979f723 (Walgreens has no such item), h-8e358ff1 (Sierra blocks with a 403) and m-44f1e021 (Temu bot wall)
     fail with rubric scores of 0.67–0.86.
-- **om2w: 3/10 pass, up from 0/10.** h-f2be37a9 (date filter, a tool failure) and m-6b2cfae0 pass, and m-6174e5dd
-  passes 1 of 2. The rest are site or judge losses: Student.com doesn't cover Melbourne, there is no "two
-  pescatarian diets" page, and the BBB answer is correct but judged incomplete.
+- **om2w: 6/10 pass, up from 0/10** (re-judged 2026-12-07 once the judge saw the final answer; first verdict was
+  3/10. The ph1 runs were re-judged too, which leaves 6 of these 10 ph1 runs failing, not 10). h-f2be37a9 (date
+  filter, a tool failure), m-6b2cfae0 and both BBB runs (m-60cbbbd5) pass; m-6174e5dd and m-64b76158 pass 1 of 2.
+  Still failing: m-8ae51035, which can't be solved any more (student.com dropped Australia, so there's no
+  Melbourne); the other m-6174e5dd run and m-64b76158 run (judged unverified).
 - Speed (session-log spans, `/tmp/pbt/toolsplit.py`):
   - mouse commands: om2w 7.8 → 1.8 s, odysseys 8.3 → 4.2 s;
   - fixed waits: odysseys 15.3 → 0.5 per run, om2w 1.1 → 0;

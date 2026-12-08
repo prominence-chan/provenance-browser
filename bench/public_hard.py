@@ -28,8 +28,11 @@ How we adapt the judges to Claude Code transcripts (both configs get exactly the
   the agent actually received (cic screenshots, pb screenshots it Read) is attached, the last MAX_IMAGES of them.
 - WebJudge's per-screenshot relevance filter (one call per image, keep score >= 3) is skipped: the last MAX_IMAGES
   images go to the outcome judgment directly. Key points are identified once per task and shared by every run.
-  The agent's final answer is left out of the action history, as WebJudge prescribes; Odysseys includes responses,
-  so there it is the last step's Response.
+  WebJudge's action history has no separate response field; official agents whose answer is itself an action
+  (Browser Use's "done" text) get it judged that way. A Claude Code answer is plain text, not a tool call, so it is
+  appended in full as the last action ("Final answer to the user: ..."); before 2026-12-07 it was dropped and the
+  judge failed retrieval tasks for "no final answer". Odysseys includes responses, so there it is the last step's
+  Response.
 - Odysseys: the trajectory is placed before the rubric item in the user message (same text otherwise) so the rubric
   calls of one run share a prompt prefix.
 """
@@ -254,9 +257,12 @@ def key_points(task_id, task, cache_path):
 
 def webjudge(task_id, task, transcript, cache_path):
     """Online-Mind2Web WebJudge outcome. Returns (ok, score, detail)."""
-    steps, images, _ = steps_from_transcript(transcript)
+    steps, images, final = steps_from_transcript(transcript)
     if not steps:
         return False, 0.0, {"why": "no browser steps"}
+    if final.strip():  # the answer is the agent's last action (cf. a Browser Use "done" action), in full
+        steps = steps + [{"response": "", "action": "Final answer to the user: " + _clip(final, 10 ** 9), "obs": "",
+                          "n_images": 0}]
     kp = key_points(task_id, task, cache_path)
     imgs = images[-MAX_IMAGES:]
     actions = "\n".join(f"{i + 1}. {a}" for i, a in enumerate(history_lines(steps, with_response=False)))
@@ -491,6 +497,7 @@ def rejudge(suite, tag, first=None):
                                     rid=n["rid"], rejudged=True, old_ok=r["ok"], ok=n["ok"], score=n["score"],
                                     judge_detail=n["jd"])) + "\n")
             print(f"{r['config']:3} {r['task']} {r['ok']!s:5} -> {n['ok']!s:5} score {r.get('score')} -> {n['score']}")
+            r.setdefault("old_ok", r["ok"])  # the first verdict stays in the record
             r.update(ok=n["ok"], score=n["score"], judge_tokens=n["judge_tokens"], rejudged=True)
     new = {(r["tag"], r["config"], r["task"], r["time"]): r for r in todo}
     recs = [json.loads(l) for l in open(rf)]  # re-read: a bench run may have appended meanwhile

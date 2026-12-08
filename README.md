@@ -261,7 +261,8 @@ configs get identical treatment:
   screenshot-only judge would see almost nothing either agent saw, so each step's tool output text goes in as an
   observation (clipped to 2,000 chars). Every image the agent actually received is attached, up to the last 20.
 - **WebJudge.** The per-screenshot relevance filter is skipped. Key points are identified once per task and shared
-  by all runs. The final answer is left out, as WebJudge prescribes.
+  by all runs. WebJudge judges only the action history, where official agents' answers appear as an action (Browser
+  Use's "done" text). A Claude Code answer is plain text, so it goes in, in full, as the last action.
 - **Odysseys.** The final answer is the last step's response, in full.
 
 The agents are Claude Code with Claude Opus 5.5, as above. Both drive the same real Chrome: Provenance Browser
@@ -273,12 +274,12 @@ and a sign test over tasks where the two differ.
 
 | benchmark | Provenance Browser | Claude in Chrome | paired difference (pb − cic) |
 |---|---|---|---|
-| Online-Mind2Web, 30 tasks × 2 runs | **50/60 = 83%** (72–91%) · 371k tokens · 10.9 calls · 81 s · $0.31 | **46/60 = 77%** (65–86%) · 542k · 20.9 calls · 63 s · $0.53 | +6.7 pts (−3.3 to +16.7), 5 tasks better vs 2 worse, p = 0.45 |
+| Online-Mind2Web, 30 tasks × 2 runs | **54/60 = 90%** (80–95%) · 371k tokens · 10.9 calls · 81 s · $0.31 | **53/60 = 88%** (78–94%) · 542k · 20.9 calls · 63 s · $0.53 | +1.7 pts (−8.3 to +13.3), 2 tasks better vs 3 worse, p = 1.0 |
 | Odysseys, 30 tasks, 41 runs each | **28/41 = 68%** (53–80%) · rubric 0.87 · 2.95M tokens · 50.9 calls · 382 s · $1.45 | **27/41 = 66%** (51–78%) · rubric 0.81 · 3.20M · 55.3 calls · 325 s · $1.75 | −3.3 pts (−20 to +13), 4 tasks better vs 5 worse, p = 1.0 |
 
 **Result: no measurable difference in success.** On both benchmarks the two tools land within a few points of
-each other, and every interval comfortably includes zero. Online-Mind2Web leans slightly toward Provenance Browser,
-Odysseys slightly toward Claude in Chrome. Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
+each other, and every interval comfortably includes zero. Online-Mind2Web is within one run (54 vs 53 of 60),
+Odysseys leans slightly toward Claude in Chrome. Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
 for Opus 4.6, but our subset is read-only and judged by a different model, so the numbers aren't comparable.
 
 What does differ is cost:
@@ -295,6 +296,10 @@ Where the misses came from:
 - **The 100-turn budget.** It ended 3 of Provenance Browser's hard Odysseys runs and 2 of Claude in Chrome's.
   Claude in Chrome often issues several tool calls in one turn, so it fits more calls into the same budget. A run
   that hits the budget has no final answer and fails every rubric item.
+- **A task the site no longer supports.** m-8ae51035 asks for shared student rooms in Melbourne on student.com,
+  which now lists only the US and Canada (Australia was dropped), so it can't be solved as written. It stays in the
+  tables and counts: Provenance Browser 0/2, Claude in Chrome 1/2. The one pass is the judge accepting a correct
+  "none" under WebJudge's empty-result rule. Both tools gave the same answer in every run.
 - **Everything else.** Partial deliverables the rubric doesn't accept: a candidate list the final answer never
   showed, a product page never opened, a video never played. Bot walls and 403s (sierra.com) hit both tools alike.
 
@@ -302,14 +307,14 @@ Where the misses came from:
 
 | om2w | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 60 | 50/60 = 83% | 72%-91% | 0.83 | 371,068 | 10.9 | 81 |
+| pb all | 60 | 54/60 = 90% | 80%-95% | 0.90 | 371,068 | 10.9 | 81 |
 | pb easy | 16 | 16/16 = 100% | 81%-100% | 1.00 | 199,554 | 6.2 | 41 |
-| pb medium | 28 | 19/28 = 68% | 49%-82% | 0.68 | 394,694 | 11.6 | 107 |
+| pb medium | 28 | 23/28 = 82% | 64%-92% | 0.82 | 394,694 | 11.6 | 107 |
 | pb hard | 16 | 15/16 = 94% | 72%-99% | 0.94 | 501,238 | 14.5 | 77 |
-| cic all | 60 | 46/60 = 77% | 65%-86% | 0.77 | 541,799 | 20.9 | 63 |
-| cic easy | 16 | 13/16 = 81% | 57%-93% | 0.81 | 456,036 | 16.7 | 50 |
-| cic medium | 28 | 18/28 = 64% | 46%-79% | 0.64 | 529,225 | 21.7 | 59 |
-| cic hard | 16 | 15/16 = 94% | 72%-99% | 0.94 | 649,567 | 23.6 | 83 |
+| cic all | 60 | 53/60 = 88% | 78%-94% | 0.88 | 541,799 | 20.9 | 63 |
+| cic easy | 16 | 12/16 = 75% | 51%-90% | 0.75 | 456,036 | 16.7 | 50 |
+| cic medium | 28 | 25/28 = 89% | 73%-96% | 0.89 | 529,225 | 21.7 | 59 |
+| cic hard | 16 | 16/16 = 100% | 81%-100% | 1.00 | 649,567 | 23.6 | 83 |
 
 | odysseys | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
@@ -343,30 +348,32 @@ Online-Mind2Web:
 | e-3f312ae3 | 2/2 | 2/2 |
 | e-783ce6a3 | 2/2 | 2/2 |
 | e-7b182a50 | 2/2 | 2/2 |
-| e-853afd53 | 2/2 | 1/2 |
+| e-853afd53 | 2/2 | 0/2 |
 | e-e7f6cca9 | 2/2 | 0/2 |
 | m-04613880 | 2/2 | 2/2 |
 | m-07ec4a12 | 2/2 | 2/2 |
 | m-2c20d87a | 2/2 | 2/2 |
 | m-3adeea76 | 2/2 | 2/2 |
 | m-4639a54f | 2/2 | 2/2 |
-| m-60cbbbd5 | 0/2 | 1/2 |
+| m-60cbbbd5 | 2/2 | 2/2 |
 | m-6174e5dd | 0/2 | 0/2 |
 | m-62c8d970 | 2/2 | 2/2 |
-| m-64b76158 | 0/2 | 0/2 |
-| m-6b2cfae0 | 1/2 | 0/2 |
-| m-8ae51035 | 0/2 | 0/2 |
+| m-64b76158 | 1/2 | 2/2 |
+| m-6b2cfae0 | 2/2 | 2/2 |
+| m-8ae51035 † | 0/2 | 1/2 |
 | m-b1ce968a | 2/2 | 2/2 |
-| m-ba2a469a | 2/2 | 1/2 |
+| m-ba2a469a | 2/2 | 2/2 |
 | m-c7c07ec1 | 2/2 | 2/2 |
 | h-1c3b747a | 2/2 | 2/2 |
 | h-a13e4231 | 2/2 | 2/2 |
 | h-b7a9a6b5 | 2/2 | 2/2 |
 | h-d02d2368 | 2/2 | 2/2 |
 | h-d4fb78b7 | 2/2 | 2/2 |
-| h-f158345f | 2/2 | 1/2 |
+| h-f158345f | 2/2 | 2/2 |
 | h-f2be37a9 | 1/2 | 2/2 |
 | h-f707d765 | 2/2 | 2/2 |
+
+† No longer solvable: student.com dropped Australia, so there are no Melbourne listings to find.
 
 Odysseys:
 
@@ -411,8 +418,17 @@ with the fix (`python3 bench/public_hard.py rejudge-results odysseys ph1 30`). 5
 (2 per tool) and 1 Provenance Browser run to fail. Some of that is plain judge noise, the same order of size as the
 differences above.
 
+Online-Mind2Web had a different gap: the judge never saw the final answer. WebJudge judges the action history only,
+and our adapter kept only tool calls, so a Claude Code answer (plain text) was dropped. The judge then failed
+retrieval runs for "no final answer was given", even when the transcript ended in a clear `ANSWER:` line. The
+answer now goes in as the last action, in full. All 130 runs (`ph1` and the `ph2-fix` reruns) were re-judged from
+their saved transcripts (`python3 bench/public_hard.py rejudge-results om2w ph1`, then `ph2-fix`). In `ph1`, 13
+verdicts flipped: Provenance Browser 4 to pass; Claude in Chrome 8 to pass, 1 to fail. In `ph2-fix`, 3 Provenance
+Browser runs flipped to pass. Each re-judged row in bench/results/om2w_runs.jsonl keeps its first verdict as
+`old_ok`.
+
 Usage: these runs took the 7-day Claude window from 27% to 44%. That is about 17% (other jobs on the account ran at
-the same time, so it is an upper bound), mostly the agents themselves. The judge averaged 11k Sonnet tokens per
+the same time, so it is an upper bound), mostly the agents themselves. The judge averaged 12k Sonnet tokens per
 Online-Mind2Web run and 245k per Odysseys run.
 
 `python3 bench/run.py run --suite om2w --configs pb,cic --reps 2 --tag T` (or `--suite odysseys`); then
