@@ -123,6 +123,8 @@ class Target(VisionMixin):
         # the session's own tabs, and `close` only closes them. Tabs nobody here opened (the user's, or another
         # daemon's) are never picked implicitly and never closed.
         self.session = "default"
+        self.gone_note = ""
+        self.gone_cur = {}  # session -> its current tab that went away without it closing it
         self.owner = {}     # pid -> session that opened it
         self.cur = {}       # session -> its current pid
 
@@ -186,6 +188,7 @@ class Target(VisionMixin):
     # --- sessions and tab ownership
     def begin(self, opts):
         self.session = str(opts.get("_session") or "default")
+        self.gone_note = ""
 
     def claim(self, pid, session=None):
         self.owner[pid] = session or self.session
@@ -209,10 +212,15 @@ class Target(VisionMixin):
         p = self.cur.get(self.session)
         if p in self.live_pids():
             return p
+        lost = self.gone_cur.pop(self.session, None)
         mine = self.own_tabs()
         if mine:
             self.cur[self.session] = mine[-1]
+            if lost is not None:
+                self.gone_note = f"(your tab {lost} was closed outside this session; now on your tab {mine[-1]})"
             return mine[-1]
+        if lost is not None:
+            self.gone_note = f"(your tab {lost} was closed outside this session)"
         return None
 
     def whose(self, pid):
@@ -226,6 +234,8 @@ class Target(VisionMixin):
         if opener is not None:
             return self.owner.get(opener)
         return self.session
+
+    closing = False  # set while this session's own `close` runs
 
     def closable(self, pid):
         if not self.mine(pid):
@@ -250,6 +260,8 @@ class Target(VisionMixin):
         if self.owner.pop(pid, None) is not None:
             self.owner_changed()
         for s in [s for s, p in self.cur.items() if p == pid]:
+            if not (s == self.session and self.closing):
+                self.gone_cur[s] = pid  # that session hears about it on its next command
             del self.cur[s]
         for k in [k for k in self.refs if k[0] == pid]:
             del self.refs[k]

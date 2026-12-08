@@ -285,6 +285,8 @@ class OwnTarget(Target):
         self.begin(opts)
         self.new_tabs.clear()
         out = self.guarded(cmd, fn, args, opts)
+        if self.gone_note:
+            out = f"{self.gone_note}\n{out}" if out else self.gone_note
         extra = []
         new = [n for n in self.new_tabs if n in self.pages]
         for n in new:
@@ -376,11 +378,15 @@ class OwnTarget(Target):
         if pids and len(self.pages) <= len(pids):  # keep the browser alive with one blank, unowned tab
             self._register(self.ctx.new_page())
             self.new_tabs.clear()
-        for pid in pids:
-            page = self.pages.get(pid)
-            if page is not None:
-                page.close()
-            self._forget(pid)
+        self.closing = True
+        try:
+            for pid in pids:
+                page = self.pages.get(pid)
+                if page is not None:
+                    page.close()
+                self._forget(pid)
+        finally:
+            self.closing = False
         cur = self.my_current()
         what = f"closed tab {pids[0]}" if len(pids) == 1 else f"closed {len(pids)} tab(s)" + (
             f" ({', '.join(map(str, pids))})" if pids else "")
