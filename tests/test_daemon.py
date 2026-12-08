@@ -59,10 +59,18 @@ class Daemon(unittest.TestCase):
         self.assertEqual(st["v"], 3)
 
     def test_02_bad_token_refused(self):
-        bad = {**self.st, "token": "nope"}
-        r = self.client.call(bad, "status")
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(self.st["sock"])
+        s.sendall(json.dumps({"token": "nope", "cmd": "status"}).encode() + b"\n")
+        r = json.loads(s.recv(4000).split(b"\n")[0])
+        s.close()
         self.assertFalse(r["ok"])
-        self.assertEqual(r["out"], "forbidden")
+        self.assertTrue(r["out"].startswith("forbidden: this client's token is for an earlier daemon"), r["out"])
+        self.assertNotIn(self.st["token"], r["out"])
+        # a client holding a replaced daemon's token rereads daemon.json and goes through, once
+        stale = {**self.st, "token": "0" * 32}
+        self.assertTrue(self.client.call(stale, "ping")["ok"])
+        self.assertEqual(stale["token"], self.st["token"])
         s = socket.socket(socket.AF_UNIX)
         s.connect(self.st["sock"])
         s.sendall(b"not json\n")

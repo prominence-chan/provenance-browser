@@ -6,7 +6,7 @@ import base64, hashlib, json, os, re, secrets, socket, struct, threading, time, 
 from . import config as cfg
 from .actions import PCT_RE, Target, covered_msg, key_events, refuse_sensitive, scroll_arg
 from .pairing import hm, load_pair_window, read_pair, save_pair_window, write_pair
-from .util import UserError, check_files, clip, normalize_url
+from .util import UserError, check_files, clip, nohash, normalize_url
 from .vision import POINT_RE
 
 
@@ -30,11 +30,40 @@ class ChromeTarget(Target):
         self.bridge = bridge
         self.ids, self.cids = {}, {}  # chrome tab id <-> short tab id
         self.next_id = 1
-        self.current = None
+        self.openers = {}  # pid -> pid of the tab that opened it (newer extensions report it)
         self.saved = []
         self.dl_lines = []
         self.urls = {}  # pid -> last known url
         self.frame_tree = {}  # pid -> {frameId: (parent frameId, url)} as of the last all-frames call
+        self.hidden = {}  # pid -> (time, the tab is in the background) as last checked
+        self.load_owners()
+
+    # tab numbers and owners outlive a daemon restart (same Chrome session): kept in the state folder, keyed by
+    # Chrome's tab id and checked against the tab's url when read back
+    def owners_path(self):
+        return os.path.join(cfg.HOME, "chrome_tabs.json")
+
+    def load_owners(self):
+        try:
+            with open(self.owners_path()) as f:
+                d = json.load(f)
+            self.pending_owners = {int(k): v for k, v in (d.get("tabs") or {}).items()}
+            self.next_id = max(int(d.get("next") or 1), 1)
+            self.saved_cur = d.get("cur") or {}
+        except (OSError, ValueError, TypeError, AttributeError):
+            self.pending_owners, self.saved_cur = {}, {}
+
+    def owner_changed(self):
+        try:
+            tabs = {str(cid): {"pid": pid, "s": self.owner.get(pid), "url": self.urls.get(pid, "")}
+                    for cid, pid in self.ids.items()}
+            tmp = self.owners_path() + f".{os.getpid()}"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"tabs": tabs, "next": self.next_id, "cur": self.cur}, f)
+            os.replace(tmp, self.owners_path())
+        except OSError:
+            pass
 
     def ext(self, op, timeout=30, **params):
         params = {k: v for k, v in params.items() if v is not None}
@@ -48,25 +77,41 @@ class ChromeTarget(Target):
                     self._drop(pid)
                 raise UserError(f"tab {pid} is gone or was taken out of the {cfg.GROUP} group (see `tabs`)")
             raise
+        openers = (events or {}).get("newTabOpeners") or {}
         for cid in (events or {}).get("newTabs", []):
-            self.new_tabs.append(self._pid(cid))
+            pid = self._pid(cid)
+            self.new_tabs.append(pid)
+            op = openers.get(str(cid))
+            if op is not None and op in self.ids:
+                self.openers[pid] = self.ids[op]
         for d in (events or {}).get("downloads", []):
             self.saved.append(d["filename"])
             self.dl_lines.append(f"downloaded: {d['filename']} ({d.get('bytes', 0)} bytes)")
         return result
 
-    def _pid(self, cid):
+    def _pid(self, cid, url=None):
         if cid not in self.ids:
-            self.ids[cid], self.cids[self.next_id] = self.next_id, cid
-            self.next_id += 1
+            known = self.pending_owners.pop(cid, None)
+            if known and known.get("pid") and int(known["pid"]) not in self.cids and (
+                    url is None or not known.get("url") or nohash(known["url"]) == nohash(url)):
+                pid = int(known["pid"])
+                self.ids[cid], self.cids[pid] = pid, cid
+                if known.get("s"):
+                    self.owner[pid] = known["s"]
+                for sess, p in list(self.saved_cur.items()):
+                    if p == pid:
+                        self.cur.setdefault(sess, pid)
+                self.next_id = max(self.next_id, pid + 1)
+            else:
+                self.ids[cid], self.cids[self.next_id] = self.next_id, cid
+                self.next_id += 1
         return self.ids[cid]
 
     def _drop(self, pid):
         cid = self.cids.pop(pid, None)
         self.ids.pop(cid, None)
+        self.openers.pop(pid, None)
         self.forget(pid)
-        if self.current == pid:
-            self.current = None
 
     def sync(self):
         tabs = self.ext("tabs")
@@ -75,9 +120,10 @@ class ChromeTarget(Target):
             self._drop(self.ids[cid])
         out = []
         for t in tabs:
-            pid = self._pid(t["id"])
+            pid = self._pid(t["id"], t["url"])
             self.urls[pid] = t["url"]
             out.append((pid, t))
+        self.pending_owners = {}  # anything not in the group now is from an earlier Chrome session
         return sorted(out)
 
     def live_pids(self):
@@ -86,21 +132,26 @@ class ChromeTarget(Target):
     def pid_for(self, opts, need=True):
         tab = opts.get("tab")
         if tab is not None:
-            pid = int(tab)
+            try:
+                pid = int(str(tab).strip().removeprefix("tab").strip())
+            except ValueError:
+                raise UserError(f"--tab takes a tab number (see `tabs`), not {tab!r}")
             if pid not in self.cids:
                 self.sync()
             if pid not in self.cids:
                 raise UserError(f"no tab {tab} (see `tabs`)")
             return pid
-        if self.current in self.cids:
-            return self.current
-        tabs = self.sync()
-        if tabs:
-            self.current = tabs[-1][0]
-            return self.current
-        if not need:
-            return None
-        raise UserError(f"no agent tab in the user's Chrome yet: `open <url>` first (it opens in the {cfg.GROUP} tab group)")
+        pid = self.my_current()
+        if pid is None:
+            self.sync()
+            pid = self.my_current()
+        if pid is not None or not need:
+            return pid
+        others = len(self.cids)
+        raise UserError("this agent session has no tab in the user's Chrome yet: `open <url>` first (it opens a new "
+                        f"tab in the {cfg.GROUP} group)" + (f". The {others} tab(s) already there belong to other "
+                                                           "sessions or the user and are left alone; `--tab N` picks "
+                                                           "one explicitly" if others else ""))
 
     def cid(self, pid):
         return self.cids[pid]
@@ -190,13 +241,20 @@ class ChromeTarget(Target):
         fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
         if fn is None:
             raise UserError(f"unknown command {cmd!r} (run {cfg.PROG} with no args for usage)")
+        self.begin(opts)
         self.new_tabs.clear()
         self.dl_lines = []
         out = self.guarded(cmd, fn, args, opts)
         extra = []
         new = [p for p in self.new_tabs if p in self.cids]
+        for p in new:
+            if p not in self.owner:
+                o = self.new_tab_owner(p, self.openers.get(p))
+                if o:
+                    self.claim(p, o)
+        new = [p for p in new if self.mine(p)]
         if new and cmd not in ("open", "tab", "login"):
-            self.current = new[-1]
+            self.set_current(new[-1])
             self.settle(new[-1], 5)
             extra.append("opened new tab → " + self.head(new[-1]))
         extra += self.dl_lines
@@ -219,9 +277,12 @@ class ChromeTarget(Target):
         pid = None if new else self.pid_for(opts, need=False)
         t = self.ext("open", timeout=max(45.0, float(opts.get("timeout") or 0) + 15), url=url,
                      newTab=bool(new or pid is None), tabId=self.cid(pid) if pid else None)
+        fresh = t["id"] not in self.ids
         pid = self._pid(t["id"])
-        self.current = pid
         self.urls[pid] = t["url"]
+        if fresh or pid not in self.owner and pid in self.new_tabs:
+            self.claim(pid)
+        self.set_current(pid)
         return self._landed(pid, opts)
 
     def _landed(self, pid, opts):
@@ -238,23 +299,32 @@ class ChromeTarget(Target):
             return f"no agent tabs (the {cfg.GROUP} group is empty): `open <url>`"
         cur = self.pid_for(opts, need=False)
         return "\n".join(("* " if pid == cur else "  ") + f"tab {pid} · {clip(t['title'] or '(no title)', 80)} · "
-                         f"{clip(t['url'], 160)}" for pid, t in tabs)
+                         f"{clip(t['url'], 160)}{self.whose(pid)}" for pid, t in tabs)
 
     def cmd_tab(self, args, opts):
         if not args:
             return self.cmd_tabs(args, opts)
         pid = self.pid_for({"tab": args[0]})
-        self.current = pid
+        if pid in self.owner and not self.mine(pid) and not opts.get("force"):
+            raise UserError(f"tab {pid} is another agent session's: work in your own tabs (`open <url> --new-tab`), "
+                            "or pass --force if you were asked to take it over")
+        self.set_current(pid)
         if opts.get("show"):
             self.ext("activate", tabId=self.cid(pid))
         return self.head(pid)
 
     def cmd_close(self, args, opts):
-        pid = self.pid_for({"tab": args[0]} if args else opts)
-        self.ext("close", tabId=self.cid(pid))
-        self._drop(pid)
+        pids = self.close_targets(args, opts)
+        for pid in pids:
+            try:
+                self.ext("close", tabId=self.cid(pid))
+            except UserError:
+                pass
+            self._drop(pid)
         cur = self.pid_for({}, need=False)
-        return f"closed tab {pid}" + (f"; current: {self.head(cur)}" if cur else "; no agent tabs left")
+        what = f"closed tab {pids[0]}" if len(pids) == 1 else f"closed {len(pids)} tab(s)" + (
+            f" ({', '.join(map(str, pids))})" if pids else "")
+        return what + (f"; current: {self.head(cur)}" if cur else "; this session has no tabs left")
 
     def _point(self, pid, info, desc, opts):
         p = self.frame_call(pid, info["fkey"], "point", info["local"])
@@ -523,7 +593,7 @@ class ChromeTarget(Target):
         if not args:
             raise UserError("usage: login <url>")
         out = self.cmd_open(args, {**opts, "new-tab": True, "no-snap": True})
-        pid = self.current
+        pid = self.my_current()
         self.ext("activate", tabId=self.cid(pid))
         return (f"{out}\nopened in the user's own Chrome (tab {pid}, now in front). If they aren't signed in "
                 "there already, ask them to sign in in that tab; then carry on in it.")
@@ -601,8 +671,65 @@ class WSConn:
             pass
 
 
+RELAY_V = 1  # the daemon-to-daemon relay protocol (bump only for incompatible changes)
+
+
+class _Resend(Exception):
+    """A relayed command that the owner didn't run (it was exiting): safe to send again."""
+
+
+class LineConn:
+    """Newline-delimited JSON over a plain socket: the relay between daemons that share one extension."""
+
+    def __init__(self, sock, buf=b""):
+        self.s, self.buf, self.wlock = sock, bytearray(buf), threading.Lock()
+
+    def recv(self):
+        while b"\n" not in self.buf:
+            chunk = self.s.recv(1 << 20)
+            if not chunk:
+                return None
+            self.buf += chunk
+            if len(self.buf) > 128 * 1024 * 1024:
+                raise EOFError
+        line, _, rest = bytes(self.buf).partition(b"\n")
+        self.buf = bytearray(rest)
+        return json.loads(line)
+
+    def send(self, obj):
+        data = json.dumps(obj).encode() + b"\n"
+        with self.wlock:
+            self.s.sendall(data)
+
+    def close(self):
+        try:
+            self.s.close()
+        except OSError:
+            pass
+
+
+def port_holder(port):
+    """pid of the process listening on 127.0.0.1:port, for messages ('' when unknown)."""
+    try:
+        import subprocess
+        out = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"], capture_output=True, text=True,
+                             timeout=3).stdout.split()
+        return out[0] if out else ""
+    except Exception:
+        return ""
+
+
+def who():
+    from . import __version__
+    return {"pid": os.getpid(), "home": cfg.HOME, "pkg": cfg.PKG_DIR, "version": __version__}
+
+
 class ExtBridge:
-    def __init__(self, port):
+    """The extension's end of the websocket. One daemon per machine owns the port and the extension's connection;
+    every other daemon (another checkout, version or state folder) relays its calls through that owner instead of
+    fighting over the port, and takes the port over when the owner exits. The extension never notices."""
+
+    def __init__(self, port, takeover_poll=0.5):
         self.port, self.conn, self.info, self.error = port, None, {}, ""
         self.lock = threading.Lock()
         self.pending, self.seq = {}, 0
@@ -615,19 +742,145 @@ class ExtBridge:
         self.origins = {f"chrome-extension://{i}" for i in (cfg.EXT_ID, cfg.STORE_ID) if i} | {
             o.strip() for o in cfg.EXTRA_ORIGINS.split(",") if o.strip()}
         self.sock = None
+        self.mode = ""          # "owner": this daemon holds the port; "relay": it goes through the owner's
+        self.relays = set()     # owner: relay connections of other daemons
+        self.link = None        # relay: the LineConn to the owner
+        self.owner = {}         # relay: who owns the port (pid, home, pkg, version)
+        self.remote = {}        # relay: the owner's view of the extension (connected, info, stopped, knocked)
+        self.last_up = 0.0      # last time the extension was reachable (a handover waits a few seconds for it)
+        self.closed = False
+        self.poll = takeover_poll
+        self.up = threading.Event()  # set while this daemon has a path to the extension
+        self.tried = threading.Event()  # relay: the first attempt to reach the owner is over
+        if not self._bind():
+            threading.Thread(target=self._relay_loop, daemon=True).start()
+            self.tried.wait(5.0)
+
+    # ---------------------------------------------------------------- ownership
+    def _bind(self):
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind(("127.0.0.1", port))
-            s.listen(8)
-            self.sock = s
-            threading.Thread(target=self._accept, daemon=True).start()
+            s.bind(("127.0.0.1", self.port))
+            s.listen(16)
         except OSError as e:
-            self.error = f"port {port} unavailable ({e.strerror or e})"
+            try:
+                s.close()
+            except Exception:
+                pass
+            self.error = f"port {self.port} unavailable ({e.strerror or e})"
+            return False
+        self.sock, self.mode, self.error = s, "owner", ""
+        threading.Thread(target=self._accept, daemon=True).start()
+        return True
 
     def connected(self):
+        if self.mode == "relay":
+            return self.link is not None and bool(self.remote.get("connected"))
         return self.conn is not None
 
+    def shared_note(self):
+        """How this daemon reaches the extension, for status lines."""
+        if self.mode == "relay" and self.owner:
+            o = self.owner
+            return f"shared through the daemon pid {o.get('pid')} (state {o.get('home')}, v{o.get('version')})"
+        return ""
+
+    # ---------------------------------------------------------------- relay client (a daemon that doesn't own it)
+    def _relay_loop(self):
+        while not self.closed:
+            if self.mode != "owner" and self._bind():
+                self.tried.set()
+                self._push_state()
+                return  # the owner went away: this daemon owns the port now and the extension reconnects to it
+            refused = False
+            try:
+                refused = self._relay_once()
+            except (OSError, EOFError, ValueError):
+                pass
+            self.tried.set()
+            if self.link is not None:
+                self.link.close()
+            with self.lock:
+                self.link = None
+                for slot in self.pending.values():
+                    slot["ev"].set()
+            if self.connected() is False and self.remote.get("connected"):
+                self.last_up = time.time()
+            self.remote = {}
+            time.sleep(5.0 if refused else self.poll)  # an owner that refused us: don't hammer it
+
+    def _relay_once(self):
+        c = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        c.sendall(b"GET /relay HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: pb-relay\r\nConnection: Upgrade\r\n\r\n")
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = c.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        head, _, rest = data.partition(b"\r\n\r\n")
+        if not head.startswith(b"HTTP/1.1 101"):
+            c.close()
+            pid = port_holder(self.port)
+            self.error = (f"port {self.port} is held by another program{f' (pid {pid})' if pid else ''} that doesn't "
+                          "share the Chrome extension (an older provenance-browser daemon?): stop it, or update it so "
+                          "daemons can share the extension")
+            return True
+        lc = LineConn(c, rest)
+        ch = lc.recv() or {}
+        token = read_pair().get("token")
+        if ch.get("type") != "challenge" or not token:
+            lc.close()
+            self.error = ("another provenance-browser daemon owns the Chrome extension, and this state folder isn't "
+                          f"paired ({cfg.PAIR} has no token): run `{cfg.setup_cmd()}` or use the same "
+                          f"{cfg.ENV_NAME}_HOME as that daemon")
+            return True
+        lc.send({"type": "auth", "v": RELAY_V, "proof": hm(token, "relay:" + str(ch.get("snonce"))), "who": who()})
+        ready = lc.recv() or {}
+        if ready.get("type") != "ready":
+            lc.close()
+            o = ch.get("who") or {}
+            self.error = (f"the daemon that owns the Chrome extension (pid {o.get('pid', '?')}, state "
+                          f"{o.get('home', '?')}) refused this one: {ready.get('why') or 'not allowed'}")
+            return True
+        c.settimeout(None)
+        self.owner, self.error = ch.get("who") or {}, ""
+        self.remote = ready.get("ext") or {}
+        self.mode, self.link = "relay", lc
+        self._apply_remote()
+        while not self.closed:
+            msg = lc.recv()
+            if msg is None:
+                return
+            t = msg.get("type")
+            if t == "res":
+                with self.lock:
+                    slot = self.pending.get(msg.get("id"))
+                if slot is not None:
+                    slot["res"] = msg
+                    slot["ev"].set()
+            elif t == "ext":
+                self.remote = msg.get("ext") or {}
+                self._apply_remote()
+            elif t == "bye":  # the owner is exiting: new calls wait for the handover
+                self.last_up = time.time()
+                self.link = None
+                self.remote = {}
+                self._apply_remote()
+
+    def _apply_remote(self):
+        r = self.remote
+        self.info = r.get("info") or {}
+        self.stopped_by_user = r.get("stopped") or ""
+        self.knocked = float(r.get("knocked") or 0)
+        if r.get("connected"):
+            self.last_up = time.time()
+            self.up.set()
+        else:
+            self.up.clear()
+
+    # ---------------------------------------------------------------- owner: the websocket server
     def _accept(self):
         while True:
             try:
@@ -650,6 +903,9 @@ class ExtBridge:
         for line in lines[1:]:
             k, _, v = line.partition(":")
             h[k.strip().lower()] = v.strip()
+        if lines[0].startswith("GET /relay ") and h.get("upgrade", "").lower() == "pb-relay" and "origin" not in h:
+            c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: pb-relay\r\nConnection: Upgrade\r\n\r\n")
+            return LineConn(c, rest)  # another daemon (no browser can send this without an Origin header)
         if (not lines[0].startswith("GET /ext ") or h.get("upgrade", "").lower() != "websocket"
                 or "sec-websocket-key" not in h or h.get("origin", "") not in self.origins):
             c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -659,12 +915,73 @@ class ExtBridge:
                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
         return WSConn(c, rest)
 
+    def _ext_state(self):
+        return {"connected": self.conn is not None, "info": self.info, "stopped": self.stopped_by_user,
+                "knocked": self.knocked}
+
+    def _push_state(self):
+        """Tell the relaying daemons what the extension is doing now."""
+        if self.conn is not None:
+            self.last_up = time.time()
+        msg = {"type": "ext", "ext": self._ext_state()}
+        for r in list(self.relays):
+            try:
+                r.send(msg)
+            except OSError:
+                self.relays.discard(r)
+
+    def _serve_relay(self, lc, c):
+        snonce = secrets.token_hex(16)
+        lc.send({"type": "challenge", "v": RELAY_V, "snonce": snonce, "who": who()})
+        auth = lc.recv() or {}
+        token = read_pair().get("token")
+        if (auth.get("type") != "auth" or not token
+                or not secrets.compare_digest(str(auth.get("proof", "")), hm(token, "relay:" + snonce))):
+            lc.send({"type": "denied", "why": "its pairing token differs from this daemon's (pair both state folders "
+                                              f"with the same Chrome, or use one {cfg.ENV_NAME}_HOME)"})
+            lc.close()
+            return
+        c.settimeout(None)
+        lc.send({"type": "ready", "ext": self._ext_state()})
+        self.relays.add(lc)
+
+        def run(msg):
+            try:
+                result, events = self.call(msg.get("op"), msg.get("params") or {}, float(msg.get("timeout") or 30))
+                res = {"type": "res", "id": msg.get("id"), "ok": True, "result": result, "events": events}
+            except UserError as e:
+                res = {"type": "res", "id": msg.get("id"), "ok": False, "error": str(e)}
+            except Exception as e:  # noqa: BLE001
+                res = {"type": "res", "id": msg.get("id"), "ok": False, "error": f"{type(e).__name__}: {e}"}
+            try:
+                lc.send(res)
+            except OSError:
+                pass
+
+        try:
+            while True:
+                msg = lc.recv()
+                if msg is None:
+                    break
+                if msg.get("type") == "cmd":
+                    if self.closed:  # exiting: not run, so the relay may send it again to the next owner
+                        lc.send({"type": "res", "id": msg.get("id"), "ok": False, "retry": True,
+                                 "error": "the daemon that shares the Chrome extension is exiting"})
+                        continue
+                    threading.Thread(target=run, args=(msg,), daemon=True).start()
+        finally:
+            self.relays.discard(lc)
+            lc.close()
+
     def _serve(self, c):
         ws = None
         try:
             ws = self._handshake(c)
             if ws is None:
                 c.close()
+                return
+            if isinstance(ws, LineConn):
+                self._serve_relay(ws, c)
                 return
             hello = json.loads(ws.recv() or "{}")
             token = read_pair().get("token")
@@ -695,6 +1012,8 @@ class ExtBridge:
                 self.stopped_by_user = ""
             if old is not None:
                 old.close()
+            self.up.set()
+            self._push_state()
             p = read_pair()
             if p.get("token") == token:
                 write_pair({**p, "last_seen": time.time()})
@@ -714,14 +1033,20 @@ class ExtBridge:
                     ws.send({"type": "pong"})
                 elif msg.get("type") == "stopped":
                     self.stopped_by_user = str(msg.get("why") or "stopped by the user")
+                    self._push_state()
         except (OSError, EOFError, ValueError):
             pass
         finally:
+            gone = False
             with self.lock:
-                if ws is not None and self.conn is ws:
-                    self.conn = None
+                if ws is not None and not isinstance(ws, LineConn) and self.conn is ws:
+                    self.conn, gone = None, True
+                    self.last_up = time.time()
+                    self.up.clear()
                     for slot in self.pending.values():
                         slot["ev"].set()
+            if gone:
+                self._push_state()
             try:
                 c.close()
             except OSError:
@@ -737,6 +1062,7 @@ class ExtBridge:
         w = self.pair_window
         if not token or not self.pairing_open():
             self.knocked = time.time()
+            self._push_state()
             ws.send({"type": "denied", "why": f"not paired: run `{cfg.setup_cmd()}` on this computer, then approve here",
                      "setup": cfg.setup_cmd()})
             ws.close()
@@ -756,24 +1082,58 @@ class ExtBridge:
         ws.close()
 
     def drop(self):
+        if self.mode != "owner":
+            return
         with self.lock:
             ws, self.conn = self.conn, None
         if ws:
             ws.close()
+        self._push_state()
+
+    def _wait_up(self, secs):
+        """A handover (the owner daemon restarting, the extension reconnecting to a new owner) takes a second or
+        two: wait for it instead of failing the command."""
+        end = time.time() + secs
+        while time.time() < end and not self.closed:
+            if self.connected():
+                return True
+            time.sleep(0.1)
+        return self.connected()
 
     def call(self, op, params, timeout=30):
-        ws = self.conn
-        if ws is None:
-            why = f" ({self.stopped_by_user})" if self.stopped_by_user else ""
-            raise UserError(f"the Chrome extension isn't connected{why}: use --target own, or ask the human to open "
-                            "Chrome / press Resume in the extension popup")
+        for attempt in range(3):
+            try:
+                return self._call(op, params, timeout)
+            except _Resend:
+                time.sleep(0.2)  # the owner was handing over and didn't run it: send it to the next one
+        raise UserError("the daemons sharing the Chrome extension are handing over; try again")
+
+    def _call(self, op, params, timeout=30):
+        if not self.connected():
+            recent = time.time() - self.last_up < 20 or (self.mode == "relay" and self.link is None)
+            if not (recent and self._wait_up(8)):
+                why = f" ({self.stopped_by_user})" if self.stopped_by_user else ""
+                if self.error and self.mode != "owner":
+                    why = f" ({self.error})"
+                raise UserError(f"the Chrome extension isn't connected{why}: use --target own, or ask the human to "
+                                "open Chrome / press Resume in the extension popup")
+        relay = self.mode == "relay"
+        conn = self.link if relay else self.conn
+        if conn is None:
+            raise UserError("lost the connection to the Chrome extension; try again")
         with self.lock:
             self.seq += 1
             mid = self.seq
             slot = self.pending[mid] = {"ev": threading.Event(), "res": None}
         try:
-            ws.send({"type": "cmd", "id": mid, "op": op, "params": params})
-            if not slot["ev"].wait(timeout):
+            try:
+                conn.send({"type": "cmd", "id": mid, "op": op, "params": params,
+                           **({"timeout": timeout} if relay else {})})
+            except OSError:
+                if relay:
+                    raise _Resend()  # never reached the owner
+                raise
+            if not slot["ev"].wait(timeout + (2 if relay else 0)):
                 raise UserError(f"the Chrome extension didn't answer {op} within {timeout:g}s")
         except OSError:
             raise UserError("lost the connection to the Chrome extension")
@@ -782,14 +1142,35 @@ class ExtBridge:
                 self.pending.pop(mid, None)
         res = slot["res"]
         if res is None:
+            if relay:
+                raise UserError("the daemon that shares the Chrome extension went away mid-command (it hands over in "
+                                "a second or two): try again")
             raise UserError("the Chrome extension disconnected" + (f" ({self.stopped_by_user})"
                                                                    if self.stopped_by_user else ""))
         if not res.get("ok"):
+            if res.get("retry"):
+                raise _Resend()
             raise UserError(res.get("error") or "extension error")
         return res.get("result"), res.get("events")
 
     def close(self):
-        self.drop()
+        self.closed = True
+        if self.link is not None:
+            self.link.close()
+        if self.mode == "owner":
+            for r in list(self.relays):  # tell the relays first, and turn their late commands back for a moment
+                try:
+                    r.send({"type": "bye"})
+                except OSError:
+                    pass
+            if self.relays:
+                time.sleep(0.3)
+            with self.lock:
+                ws, self.conn = self.conn, None
+            for r in list(self.relays):
+                r.close()
+            if ws:
+                ws.close()
         if self.sock:
             try:
                 self.sock.close()

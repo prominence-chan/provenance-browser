@@ -46,20 +46,51 @@ def _recv_line(s):
             return json.loads(bytes(buf).split(b"\n", 1)[0])
 
 
+# Which agent session a command comes from: each session gets its own current tab, and only closes tabs it opened.
+# An explicit PROVENANCE_BROWSER_SESSION (or --session) wins; else the agent app's own session id; else the terminal.
+SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "GEMINI_SESSION_ID",
+                "CURSOR_SESSION_ID", "TERM_SESSION_ID", "ITERM_SESSION_ID")
+
+
+def session_id(default="default"):
+    v = cfg.env("SESSION")
+    if v:
+        return v
+    for k in SESSION_VARS:
+        if os.environ.get(k):
+            return f"{k.split('_')[0].lower()}:{os.environ[k]}"
+    return default
+
+
 def _req(st, cmd, args, opts):
-    return json.dumps({"token": st["token"], "cmd": cmd, "args": [str(a) for a in args], "opts": opts or {}}
+    opts = dict(opts or {})
+    opts.setdefault("_session", session_id())
+    return json.dumps({"token": st["token"], "cmd": cmd, "args": [str(a) for a in args], "opts": opts}
                       ).encode() + b"\n"
 
 
+def stale_token(res):
+    return isinstance(res, dict) and not res.get("ok") and str(res.get("out", "")).startswith("forbidden")
+
+
 def call(st, cmd, args=(), opts=None, timeout=60):
-    """One request on a fresh connection -> {"ok", "out"}. Raises OSError when the daemon isn't there."""
-    s = _connect(st, min(timeout, 10))
-    try:
-        s.settimeout(timeout)
-        s.sendall(_req(st, cmd, args, opts))
-        return _recv_line(s)
-    finally:
-        s.close()
+    """One request on a fresh connection -> {"ok", "out"}. Raises OSError when the daemon isn't there. A daemon
+    that was replaced since `st` was read (another client restarted it) is looked up again, once."""
+    for attempt in (0, 1):
+        s = _connect(st, min(timeout, 10))
+        try:
+            s.settimeout(timeout)
+            s.sendall(_req(st, cmd, args, opts))
+            res = _recv_line(s)
+        finally:
+            s.close()
+        if attempt or not stale_token(res):
+            return res
+        fresh = read_state()
+        if not fresh or fresh.get("token") == st.get("token"):
+            return res
+        st.update(fresh)
+    return res
 
 
 class Conn:
@@ -71,13 +102,34 @@ class Conn:
     def request(self, cmd, args=(), opts=None, timeout=60):
         self.s.settimeout(timeout)
         self.s.sendall(_req(self.st, cmd, args, opts))
-        return _recv_line(self.s)
+        res = _recv_line(self.s)
+        if stale_token(res):  # the daemon behind this path was replaced: redial with its new token
+            raise ConnectionError("the daemon was restarted by another client")
+        return res
 
     def close(self):
         try:
             self.s.close()
         except OSError:
             pass
+
+
+def compatible(st):
+    """Whether this client can use the running daemon as is. A daemon started from this same package must run its
+    current code (edits restart it); one started from another checkout or install that speaks the same protocol is
+    shared rather than restarted, so clients of different versions stop killing each other's daemon (and the
+    extension connection, tabs and refs with it)."""
+    if not st or st.get("v") != cfg.PROTO:
+        return False
+    return st.get("pkg", cfg.PKG_DIR) != cfg.PKG_DIR or st.get("code") == cfg.code_stamp()
+
+
+def responds(st):
+    """The daemon answers at all (whatever its protocol)."""
+    try:
+        return call(st, "ping", timeout=5).get("ok", False)
+    except (OSError, ValueError, KeyError):
+        return False
 
 
 def alive(st):
@@ -92,8 +144,7 @@ def alive(st):
 def warm_state():
     """The running daemon's state when it's current code and its process is up (no round trip), else None."""
     st = read_state()
-    if (st and st.get("v") == cfg.PROTO and st.get("code") == cfg.code_stamp() and pid_alive(st.get("pid"))
-            and (not st.get("sock") or os.path.exists(st["sock"]))):
+    if (compatible(st) and pid_alive(st.get("pid")) and (not st.get("sock") or os.path.exists(st["sock"]))):
         return st
     return None
 
@@ -142,10 +193,16 @@ def start(g):
     with open(os.path.join(cfg.HOME, ".start.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         st = read_state()
-        if alive(st) and st.get("code") == cfg.code_stamp():
-            return st, False  # someone else started it meanwhile
+        if alive(st) and compatible(st):
+            return st, False  # someone else started it meanwhile (or it's another checkout's, same protocol)
         if st and pid_alive(st.get("pid")):
-            stop_daemon(st)  # a daemon running older code (or an older protocol)
+            if int(st.get("v") or 0) > cfg.PROTO and responds(st):
+                raise SystemExit(
+                    f"a newer provenance-browser daemon (protocol {st.get('v')}, from {st.get('pkg', '?')}) runs in "
+                    f"{cfg.HOME}; this client ({cfg.PKG_DIR}) speaks protocol {cfg.PROTO}. Update this client, or "
+                    f"give it its own state folder with {cfg.ENV_NAME}_HOME. Not restarting the daemon, since that "
+                    "would cut off the agents using it.")
+            stop_daemon(st)  # a daemon running older code of this package (or an older protocol)
         mode = "headed" if g.get("headed") else "headless"
         with open(cfg.LOG, "a") as log:
             proc = subprocess.Popen(daemon_cmd(mode, cdp), stdin=subprocess.DEVNULL, stdout=log,

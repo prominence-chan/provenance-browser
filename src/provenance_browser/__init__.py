@@ -23,6 +23,10 @@ class Browser:
     dashes (target="own", tab=2, quiet=True, ...)."""
 
     def __init__(self, **defaults):
+        import os
+        from .client import session_id
+        # each Browser is its own agent session (own current tab) unless session= or the environment names one
+        defaults.setdefault("session", session_id(f"py:{os.getpid()}:{id(self):x}"))
         self.defaults, self._conn = defaults, None
 
     def __call__(self, cmd, *args, timeout=None, **opts):
@@ -30,6 +34,8 @@ class Browser:
         from .client import Conn, ensure
         from . import config as cfg
         o = {**self.defaults, **{k.replace("_", "-"): v for k, v in opts.items()}}
+        if "session" in o:
+            o["_session"] = str(o.pop("session"))
         g = {k: o[k] for k in ("target", "cdp", "headed", "headless") if k in o}
         t = float(o.get("timeout") or cfg.DEFAULT_TIMEOUT)
         for attempt in (0, 1):
