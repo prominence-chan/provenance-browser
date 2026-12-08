@@ -93,3 +93,44 @@ class TwoSessions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackgroundTabScripts(unittest.TestCase):
+    """The page-event scripts the chrome target uses in a background tab (where Chrome holds trusted mouse input),
+    and the content-settle probe, run in a real page."""
+
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(headless=True)
+        cls.page = cls.browser.new_page()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def test_synthetic_click_hover_and_date_commit(self):
+        import json
+        from provenance_browser.actions import QUIET_JS
+        from provenance_browser.chrome_bridge import FIELD_JS, SYNTH_JS, SYNTH_REF_JS
+        p = self.page
+        p.set_content("""<button id=b style="position:absolute;left:10px;top:10px;width:100px;height:40px"
+          onclick="this.textContent='clicked'" data-bref=e1>go</button>
+          <div id=h data-bref=e2 style="position:absolute;left:10px;top:80px;width:100px;height:40px"
+          onmouseenter="this.textContent='hovered'">h</div>
+          <input id=d data-bref=e3 placeholder="MM/DD/YYYY" onchange="window.changed=this.value">
+          <ul id=l></ul>""")
+        self.assertEqual(p.evaluate(SYNTH_JS % json.dumps([{"type": "click", "x": 50, "y": 30}])), "button")
+        self.assertEqual(p.text_content("#b"), "clicked")
+        p.evaluate(SYNTH_REF_JS % (json.dumps("e2"), json.dumps("hover")))
+        self.assertEqual(p.text_content("#h"), "hovered")
+        self.assertTrue(p.evaluate(FIELD_JS % (json.dumps("e3"), json.dumps("probe")))["datey"])
+        p.fill("#d", "05/01/2027")
+        p.evaluate(FIELD_JS % (json.dumps("e3"), json.dumps("commit")))
+        self.assertEqual(p.evaluate("window.changed"), "05/01/2027")
+        n0 = p.evaluate(QUIET_JS)[0]
+        p.evaluate("for (let i = 0; i < 3; i++) document.getElementById('l').appendChild(document.createElement('li'))")
+        self.assertGreater(p.evaluate(QUIET_JS)[0], n0)

@@ -91,6 +91,16 @@ def signin_note(kind, url, info):
             f"`{cfg.PROG} --target chrome open {url}` (if the extension isn't connected, ask the human to run "
             f"`{cfg.setup_cmd()}` once). Never type passwords yourself.")
 
+# A cheap "is the page still changing?" probe: elements added or removed since the page was first probed (a
+# MutationObserver it installs once), the document's readyState, and the length of its text.
+QUIET_JS = r"""(() => { const w = window; let q = w.__pbQuiet;
+  if (!q) { q = w.__pbQuiet = {n: 0};
+    try { new MutationObserver(ms => { for (const m of ms) for (const x of m.addedNodes) if (x.nodeType === 1) { q.n++; return; }
+                                       for (const m of ms) for (const x of m.removedNodes) if (x.nodeType === 1) { q.n++; return; } })
+            .observe(document, {childList: true, subtree: true}); } catch (e) {} }
+  const b = document.body; return [q.n, document.readyState, b ? b.textContent.length : 0]; })()"""
+
+
 class Target(VisionMixin):
     """Command logic shared by both targets. Subclasses provide the primitives at the top."""
     kind = "?"
@@ -347,6 +357,30 @@ class Target(VisionMixin):
         pic = "" if self.unchanged else self.visual_note(pid, st)
         return ([self.head_of(pid, st)] if head_always else []) + lines + ([pic] if pic else [])
 
+    def main_eval(self, pid, js, timeout=10):
+        raise NotImplementedError
+
+    def quiet(self, pid, cap=3.0, hold=0.4):
+        """Wait, at most `cap` s, until the page stops changing: no elements added or removed and the same text
+        length for `hold` s, with the document past loading. Pages that fill in after load (SPAs, lazy lists,
+        results that arrive after a click) are shown finished, so agents don't need fixed waits. Returns seconds
+        waited."""
+        t0 = time.time()
+        end, last, since = t0 + cap, None, t0
+        while True:
+            try:
+                n, rs, tl = self.main_eval(pid, QUIET_JS, timeout=5)
+            except Exception:
+                return time.time() - t0
+            now = time.time()
+            if (n, tl) != last:
+                last, since = (n, tl), now
+            elif rs != "loading" and now - since >= hold:
+                return now - t0
+            if now >= end:
+                return now - t0
+            time.sleep(0.1)
+
     def wait_busy(self, pid, secs=6.0):
         """Give a page that says it's still working ("Loading…", aria-busy, a progressbar) up to `secs` to finish, so
         the agent sees the result instead of the spinner and doesn't need a separate wait call."""
@@ -366,6 +400,8 @@ class Target(VisionMixin):
             while time.time() < end and nohash(self.url_of(pid)) == nohash(before_url):
                 time.sleep(0.2)
             self.settle(pid, 8)
+        if pid in self.live_pids():
+            self.quiet(pid, cap=2.5, hold=0.3)
         self.wait_busy(pid)
         if opts.get("quiet") or opts.get("no-snap"):
             lines = [what]
@@ -460,12 +496,24 @@ class Target(VisionMixin):
     def cmd_text(self, args, opts):
         pid = self.pid_for(opts)
         n = int(opts.get("max") or 6000)
-        text = self.text_of(pid, args[0]) if args else self.frame_call(pid, self.main_key(pid), "text")
-        lines = [self.head(pid)]
+        extra = ""
+        try:
+            text = self.text_of(pid, args[0]) if args else self.frame_call(pid, self.main_key(pid), "text")
+        except UserError as e:  # `text 'price|total'`: not an element, so search the page's text for it instead
+            if not args or REF_RE.fullmatch(args[0].strip()) or not re.match(r"bad selector|nothing matches", str(e)):
+                raise
+            opts = {**opts, "grep": opts.get("grep") or args[0]}
+            extra = f"(no element matches {clip(args[0], 60)!r}; searched the page text for it instead)"
+            text = self.frame_call(pid, self.main_key(pid), "text")
+        lines = [self.head(pid)] + ([extra] if extra else [])
         note = self.challenge(pid)
         if note:
             lines.append(note)
         text = text or ""
+        if len(text.strip()) < 40 and not args:
+            hint = self.empty_hint(pid)
+            if hint:
+                lines.append(hint)
         if opts.get("grep"):
             lines.append(grep_text(text, str(opts["grep"]), int(opts.get("max") or 1500)))
             return "\n".join(lines)
@@ -473,6 +521,9 @@ class Target(VisionMixin):
             text = text[:n] + f"\n… [{len(text) - n} more chars: text --max {len(text)}, or --grep \"<words>\"]"
         lines.append(text or "(no text)")
         return "\n".join(lines)
+
+    def empty_hint(self, pid):
+        return ""
 
     def text_of(self, pid, target):
         info, _ = self.target_ref(pid, target)
@@ -508,6 +559,8 @@ class Target(VisionMixin):
 
     def target_ref(self, pid, target):
         target = self.fuzzy(pid, target)
+        if target.startswith("css="):
+            target = target[4:].strip().strip("'\"")
         if REF_RE.fullmatch(target):
             return self.resolve(pid, target)
         main = self.main_key(pid)

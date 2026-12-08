@@ -12,6 +12,8 @@ TOOL = ["-c", "import sys; sys.path.insert(0, %r); from provenance_browser.cli i
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVENANCE_BROWSER_", "BROWSER_PY_"))}
     env.update(extra)
+    if "PROVENANCE_BROWSER_HOME" in env:  # the machine-wide tab owner map too stays inside the test's folder
+        env.setdefault("PROVENANCE_BROWSER_SHARED_DIR", env["PROVENANCE_BROWSER_HOME"])
     return env
 
 PAGES = {

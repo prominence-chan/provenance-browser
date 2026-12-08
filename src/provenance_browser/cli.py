@@ -35,7 +35,8 @@ an account or a login goes through the user's Chrome (--target chrome), never th
   {prog} scroll --until "<text>"         keep scrolling (infinite feeds, virtual lists) until that text is there
   {prog} drag <from> <to>                drag and drop (HTML5 or mouse-based); prints the new order of the list
                                              (dropped onto an item, the dragged one takes its place) or the section
-  {prog} wait <ms|css|"text=...">       wait for a delay, an element or text (--timeout S)
+  {prog} wait <css|"text=...">          wait for an element or text (--timeout S); `wait <ms>` waits until the
+                                             page settles, at most that long (--fixed: the whole time)
   {prog} batch "click e3" "type e5 'hi' --submit" ...   or   batch '[["click","e3"],["press","Enter"]]'
                                              several steps in one call (stops at the first failure); prints one
                                              line per step + what changed at the end (batch - reads stdin)
@@ -48,7 +49,9 @@ an account or a login goes through the user's Chrome (--target chrome), never th
   {prog} console [--errors] [--clear] [--max N]           console messages + JS errors
   {prog} network [--failed] [--filter S] [--clear] [--max N]   requests: method status type url
   {prog} eval "<js>"                     run JavaScript in the page, print the JSON result
-  {prog} back | forward | reload | tabs | tab <id> | close [id]
+  {prog} back | forward | reload | tabs | tab <id> | close [id] | close --all
+                                             each agent session has its own tabs; close only closes this
+                                             session's (--all: every tab it opened), never the user's
   {prog} download <ref|url> | downloads
   {prog} cookies export [domain] [--file F] | cookies import <file>    (own browser only)
   {prog} login <url>                     opens the url in front in the user's Chrome for the human to sign in (needs
@@ -69,6 +72,7 @@ an account or a login goes through the user's Chrome (--target chrome), never th
 {extra}
 Global flags: --target chrome|own (or {env}_TARGET), --headed / --headless (own browser mode), --cdp <url>
 (own target drives a Chrome started with --remote-debugging-port), --tab <id>, --timeout <seconds> (default 15),
+--session <name> (or {env}_SESSION; default: the agent app's session id),
 --quiet (actions print one line, no view changes). Output is capped at {env}_MAX_OUT chars (default 12000).
 
 Cheap first: snapshot/find/text are text; take a screenshot only when layout or images matter, and prefer

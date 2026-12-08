@@ -22,6 +22,8 @@ def _path(p):
 PROG = env("PROG") or "provenance-browser"           # the name used in hints ("`<prog> setup`")
 ENV_NAME = env("ENV_NAME") or ENV_PREFIX.rstrip("_")  # the env prefix shown in help
 HOME = _path(env("HOME") or "~/.provenance-browser")
+# machine-wide state every daemon shares whatever its HOME (which agent session owns which tab of the user's Chrome)
+SHARED = _path(env("SHARED_DIR") or "~/.provenance-browser")
 EXT_DIR = _path(env("EXT_DIR") or os.path.join(PKG_DIR, "extension"))
 PAGE_JS_PATH = os.path.join(EXT_DIR, "page.js")
 if not os.path.exists(PAGE_JS_PATH):  # an extension folder without page.js: use the bundled one

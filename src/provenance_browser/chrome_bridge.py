@@ -22,6 +22,64 @@ def chrome_allowed(url):
     return True
 
 
+# Page-level mouse events (isTrusted false) for a background tab, where Chrome holds trusted input: at viewport
+# points (click / hover / drag steps), or on a ref's element (hover). Run in the page's main world by CDP.
+SYNTH_JS = r"""(() => { const evs = %s;
+  const at = (x, y) => { let el = document.elementFromPoint(x, y);
+    for (let i = 0; el && i < 10; i++) { const s = el.shadowRoot; if (!s || !s.elementFromPoint) break;
+      const inner = s.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+    return el; };
+  const fire = (el, t, x, y, o) => { o = o || {};
+    const init = {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y,
+                  button: o.button === 'right' ? 2 : 0, buttons: o.buttons || 0, detail: o.detail || 1,
+                  pointerType: 'mouse', isPrimary: true, pointerId: 1};
+    el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, init) : new MouseEvent(t, init)); };
+  let last = null, hit = '';
+  for (const e of evs) {
+    const el = at(e.x, e.y); if (!el) continue; hit = el.tagName.toLowerCase();
+    const held = e.type === 'move' ? 1 : 0;
+    if (el !== last) {
+      if (last) { fire(last, 'pointerout', e.x, e.y); fire(last, 'mouseout', e.x, e.y); }
+      for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter']) fire(el, t, e.x, e.y, {buttons: held});
+      last = el; }
+    fire(el, 'pointermove', e.x, e.y, {buttons: held}); fire(el, 'mousemove', e.x, e.y, {buttons: held});
+    if (e.type === 'click' || e.type === 'down') {
+      fire(el, 'pointerdown', e.x, e.y, {buttons: 1, button: e.button}); fire(el, 'mousedown', e.x, e.y, {buttons: 1, button: e.button});
+      const f = el.closest && el.closest('input,textarea,select,button,a[href],[tabindex],[contenteditable=""],[contenteditable=true]');
+      if (f && f.focus) { try { f.focus(); } catch (x) {} } }
+    if (e.type === 'click' || e.type === 'up') {
+      fire(el, 'pointerup', e.x, e.y, {button: e.button}); fire(el, 'mouseup', e.x, e.y, {button: e.button}); }
+    if (e.type === 'click') {
+      const n = e.count || 1;
+      if (e.button === 'right') fire(el, 'contextmenu', e.x, e.y, {button: 'right'});
+      else { for (let i = 1; i <= n; i++) { if (el.click) el.click(); else fire(el, 'click', e.x, e.y, {detail: i}); }
+             if (n > 1) fire(el, 'dblclick', e.x, e.y, {detail: 2}); } }
+  }
+  return hit; })()"""
+# A date-like text field (date pickers often take the typed value only on keyup / change / blur): probe or commit.
+FIELD_JS = r"""(() => { const ref = %s, mode = %s;
+  const find = root => { const e = root.querySelector('[data-bref="' + ref + '"]'); if (e) return e;
+    for (const h of root.querySelectorAll('*')) if (h.shadowRoot) { const r = find(h.shadowRoot); if (r) return r; }
+    return null; };
+  const el = find(document); if (!el) return null;
+  if (mode === 'commit') { el.dispatchEvent(new Event('change', {bubbles: true})); el.blur(); return el.value; }
+  const s = [el.type, el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete'),
+             el.getAttribute('data-testid'), typeof el.className === 'string' ? el.className : ''].join(' ');
+  return {datey: ['date', 'datetime-local', 'month', 'week', 'time'].includes(el.type)
+                 || /date|mm\/dd|dd\/mm|yyyy|check.?in|check.?out|arrival|departure/i.test(s), value: el.value}; })()"""
+SYNTH_REF_JS = r"""(() => { const ref = %s, kind = %s;
+  const find = root => { const e = root.querySelector('[data-bref="' + ref + '"]'); if (e) return e;
+    for (const h of root.querySelectorAll('*')) if (h.shadowRoot) { const r = find(h.shadowRoot); if (r) return r; }
+    return null; };
+  const el = find(document); if (!el) return false;
+  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const init = {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y,
+                pointerType: 'mouse', isPrimary: true, pointerId: 1};
+  for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove'])
+    el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, init) : new MouseEvent(t, init));
+  return kind; })()"""
+
+
 class ChromeTarget(Target):
     kind = "chrome"
 
@@ -53,6 +111,55 @@ class ChromeTarget(Target):
         except (OSError, ValueError, TypeError, AttributeError):
             self.pending_owners, self.saved_cur = {}, {}
 
+    # who owns which tab is machine-wide (daemons of other state folders drive the same Chrome group through the
+    # relay): one small file per extension port, updated under a lock
+    def shared_path(self):
+        return os.path.join(cfg.SHARED, f"chrome_owners_{self.bridge.port if hasattr(self.bridge, 'port') else 0}.json")
+
+    def shared_owners(self, set_=None, drop=(), live=None):
+        """Read (and update) the machine-wide {chrome tab id: session} map. live: the group's tab ids right now,
+        to prune entries of tabs that are gone."""
+        import fcntl
+        path = self.shared_path()
+        try:
+            os.makedirs(cfg.SHARED, mode=0o700, exist_ok=True)
+            with open(path + ".lock", "a") as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                try:
+                    with open(path) as f:
+                        d = {int(k): v for k, v in json.load(f).items()}
+                except (OSError, ValueError, AttributeError):
+                    d = {}
+                before = dict(d)
+                for cid in drop:
+                    d.pop(cid, None)
+                if live is not None:
+                    d = {k: v for k, v in d.items() if k in live}
+                d.update(set_ or {})
+                if d != before:
+                    tmp = path + f".{os.getpid()}"
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "w") as f:
+                        json.dump({str(k): v for k, v in d.items()}, f)
+                    os.replace(tmp, path)
+                return d
+        except OSError:
+            return {}
+
+    def refresh_owners(self, live=None):
+        """Take in claims other daemons made on tabs of this group."""
+        d = self.shared_owners(live=live)
+        for cid, sess in d.items():
+            pid = self.ids.get(cid)
+            if pid is not None and self.owner.get(pid) != sess:
+                self.owner[pid] = sess
+
+    def claim(self, pid, session=None):
+        super().claim(pid, session)
+        cid = self.cids.get(pid)
+        if cid is not None:
+            self.shared_owners(set_={cid: self.owner[pid]})
+
     def owner_changed(self):
         try:
             tabs = {str(cid): {"pid": pid, "s": self.owner.get(pid), "url": self.urls.get(pid, "")}
@@ -65,8 +172,8 @@ class ChromeTarget(Target):
         except OSError:
             pass
 
-    def ext(self, op, timeout=30, **params):
-        params = {k: v for k, v in params.items() if v is not None}
+    def ext(self, op, timeout=30, extra=None, **params):
+        params = {k: v for k, v in {**params, **(extra or {})}.items() if v is not None}
         try:
             result, events = self.bridge.call(op, params, timeout)
         except UserError as e:
@@ -112,6 +219,8 @@ class ChromeTarget(Target):
         self.ids.pop(cid, None)
         self.openers.pop(pid, None)
         self.forget(pid)
+        if cid is not None:
+            self.shared_owners(drop=[cid])
 
     def sync(self):
         tabs = self.ext("tabs")
@@ -124,6 +233,7 @@ class ChromeTarget(Target):
             self.urls[pid] = t["url"]
             out.append((pid, t))
         self.pending_owners = {}  # anything not in the group now is from an earlier Chrome session
+        self.refresh_owners(live={t["id"] for t in tabs})
         return sorted(out)
 
     def live_pids(self):
@@ -145,6 +255,13 @@ class ChromeTarget(Target):
         if pid is None:
             self.sync()
             pid = self.my_current()
+        if pid is None and self.session == "default":
+            # a client that names no session (an older client, a bare shell): the newest tab nobody owns, as before
+            # sessions existed; never one an agent session opened
+            free = [p for p in sorted(self.cids) if p not in self.owner]
+            if free:
+                pid = free[-1]
+                self.set_current(pid)
         if pid is not None or not need:
             return pid
         others = len(self.cids)
@@ -170,7 +287,14 @@ class ChromeTarget(Target):
             return self.urls.get(pid, "")
 
     def frames_call(self, pid, fn, arg=None):
-        res = self.ext("frames", tabId=self.cid(pid), fn=fn, arg=arg)
+        try:
+            res = self.ext("frames", timeout=12, tabId=self.cid(pid), fn=fn, arg=arg)
+        except UserError as e:
+            # one frame that never finishes loading (an ad) holds up a script run in every frame (older extension
+            # builds wait for each frame to be idle): go on with the main frame alone
+            if "didn't answer" not in str(e):
+                raise
+            res = self.ext("frames", timeout=20, tabId=self.cid(pid), fn=fn, arg=arg, frameIds=[0])
         self.frame_tree[pid] = {r["frameId"]: (r.get("parent"), r.get("url", "")) for r in res}
         return [(r["frameId"], r.get("url", ""), r["frameId"] == 0, r["result"]) for r in res]
 
@@ -190,6 +314,22 @@ class ChromeTarget(Target):
         if pid in self.cids:
             self.ext("settle", tabId=self.cid(pid), ms=int(secs * 1000), timeout=secs + 10)
 
+    def empty_hint(self, pid):
+        if self.is_hidden(pid):
+            return (f"(almost no text: tab {pid} is a background tab, and some sites only render or play media in a "
+                    f"visible one: `tab {pid} --show` brings it to the front)")
+        return ""
+
+    def wait_ms(self, pid, ms, opts):
+        ms = min(ms, 120000)
+        if opts.get("fixed"):
+            time.sleep(ms / 1000)
+            return f"waited {ms:g} ms"
+        took = self.quiet(pid, cap=ms / 1000, hold=0.6)
+        return (f"waited {took:.1f}s (page settled; a fixed wait is rarely needed: `wait text=...` waits for "
+                "something specific, --fixed sleeps the whole time)" if took < ms / 1000 - 0.05 else
+                f"waited {ms:g} ms (the page was still changing)")
+
     def get_logs(self, pid, kind, clear):
         r = self.ext("logs", tabId=self.cid(pid), kind=kind, clear=clear)
         note = ""
@@ -201,6 +341,49 @@ class ChromeTarget(Target):
     def mac(self):
         return "Macintosh" in (self.bridge.info.get("ua") or "")
 
+    def ext_version(self):
+        try:
+            return tuple(int(x) for x in str(self.bridge.info.get("version") or "0").split(".")[:3])
+        except ValueError:
+            return (0,)
+
+    def main_eval(self, pid, js, timeout=10):
+        r = self.ext("cdp", timeout=timeout, tabId=self.cid(pid), method="Runtime.evaluate",
+                     params={"expression": js, "returnByValue": True})
+        res = (r or {}).get("result") or {}
+        if (r or {}).get("exceptionDetails"):
+            raise UserError("page script failed")
+        return res.get("value")
+
+    def is_hidden(self, pid):
+        """Agent tabs sit in the background behind the user's own tab. Chrome holds trusted mouse input for a hidden
+        page (each CDP mouse event then takes ~5 s and never lands), so mouse actions there go straight to page
+        events. Checked at most every 2 s per tab."""
+        if "HeadlessChrome" in (self.bridge.info.get("ua") or ""):
+            return False  # a headless Chrome delivers input to background tabs
+        t, h = self.hidden.get(pid, (0.0, None))
+        if h is not None and time.time() - t < 2:
+            return h
+        try:
+            h = self.main_eval(pid, "document.visibilityState") == "hidden"
+        except UserError:
+            h = False
+        self.hidden[pid] = (time.time(), h)
+        return h
+
+    def synth(self, pid, events):
+        """Page-level pointer/mouse events at viewport points of the main frame (what a background tab can get)."""
+        js = SYNTH_JS % json.dumps(events)
+        return self.main_eval(pid, js)
+
+    def mouse_events(self, pid, events):
+        """Trusted mouse events. Newer extension builds take the whole sequence in one op (no ack wait per event,
+        each capped); older ones get them one by one."""
+        if self.ext_version() >= (0, 3, 1):
+            return self.ext("mouse", timeout=12, tabId=self.cid(pid), events=events)
+        for ev in events:
+            self.cdp(pid, "Input.dispatchMouseEvent", ev)
+
     def keys(self, pid, chord):
         for ev in key_events(chord, self.mac()):
             self.cdp(pid, "Input.dispatchKeyEvent", ev)
@@ -209,14 +392,20 @@ class ChromeTarget(Target):
         self.keys(pid, chord)
 
     def mouse_click(self, pid, x, y, button="left", count=1):
-        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        if self.is_hidden(pid):
+            self.synth(pid, [{"type": "click", "x": x, "y": y, "button": button, "count": count}])
+            return
+        evs = [{"type": "mouseMoved", "x": x, "y": y}]
         for n in range(1, count + 1):
-            for t in ("mousePressed", "mouseReleased"):
-                self.cdp(pid, "Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": button,
-                                                           "clickCount": n})
+            evs += [{"type": t, "x": x, "y": y, "button": button, "clickCount": n}
+                    for t in ("mousePressed", "mouseReleased")]
+        self.mouse_events(pid, evs)
 
     def mouse_move(self, pid, x, y):
-        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        if self.is_hidden(pid):
+            self.synth(pid, [{"type": "hover", "x": x, "y": y}])
+            return
+        self.mouse_events(pid, [{"type": "mouseMoved", "x": x, "y": y}])
 
     def insert_text(self, pid, text):
         self.cdp(pid, "Input.insertText", {"text": text})
@@ -228,12 +417,17 @@ class ChromeTarget(Target):
             r = self.frame_call(pid, src["fkey"], "dragHtml5", arg)
             if r and r.get("html5"):
                 return
+        path = [(a[0] + (b[0] - a[0]) * i / 14, a[1] + (b[1] - a[1]) * i / 14) for i in range(1, 15)]
+        if self.is_hidden(pid):
+            self.synth(pid, [{"type": "down", "x": a[0], "y": a[1]}] + [{"type": "move", "x": x, "y": y}
+                                                                         for x, y in path]
+                       + [{"type": "up", "x": b[0], "y": b[1]}])
+            return
         ev = lambda t, x, y, **k: self.cdp(pid, "Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, **k})
         ev("mouseMoved", *a)
         ev("mousePressed", *a, button="left", clickCount=1, buttons=1)
-        for i in range(1, 15):
-            f = i / 14
-            ev("mouseMoved", a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, button="left", buttons=1)
+        for x, y in path:
+            ev("mouseMoved", x, y, button="left", buttons=1)
             time.sleep(0.015)
         ev("mouseReleased", *b, button="left", clickCount=1, buttons=0)
 
@@ -275,8 +469,9 @@ class ChromeTarget(Target):
             raise UserError(f"refused in the user's Chrome: {clip(url, 80)} (only http(s) pages)")
         new = opts.get("new-tab") or opts.get("new_tab")
         pid = None if new else self.pid_for(opts, need=False)
-        t = self.ext("open", timeout=max(45.0, float(opts.get("timeout") or 0) + 15), url=url,
-                     newTab=bool(new or pid is None), tabId=self.cid(pid) if pid else None)
+        load = max(10.0, float(opts.get("timeout") or 0))  # past that, a page still pulling ads is shown as it is
+        t = self.ext("open", timeout=load + 15, url=url, newTab=bool(new or pid is None),
+                     tabId=self.cid(pid) if pid else None, extra={"timeout": int(load * 1000)})
         fresh = t["id"] not in self.ids
         pid = self._pid(t["id"])
         self.urls[pid] = t["url"]
@@ -287,6 +482,8 @@ class ChromeTarget(Target):
 
     def _landed(self, pid, opts):
         self.views.pop(pid, None)
+        self.hidden.pop(pid, None)
+        self.quiet(pid, cap=3.0, hold=0.5)
         if opts.get("no-snap") or opts.get("quiet"):
             self.baseline(pid)
             note = self.challenge(pid)
@@ -295,6 +492,9 @@ class ChromeTarget(Target):
 
     def cmd_tabs(self, args, opts):
         tabs = self.sync()
+        if opts.get("json"):  # for scripts: Chrome's own tab ids too
+            return json.dumps([{"tab": pid, "id": t["id"], "url": t["url"], "title": t["title"], "mine": self.mine(pid),
+                                "owned": pid in self.owner} for pid, t in tabs])
         if not tabs:
             return f"no agent tabs (the {cfg.GROUP} group is empty): `open <url>`"
         cur = self.pid_for(opts, need=False)
@@ -305,6 +505,7 @@ class ChromeTarget(Target):
         if not args:
             return self.cmd_tabs(args, opts)
         pid = self.pid_for({"tab": args[0]})
+        self.refresh_owners()
         if pid in self.owner and not self.mine(pid) and not opts.get("force"):
             raise UserError(f"tab {pid} is another agent session's: work in your own tabs (`open <url> --new-tab`), "
                             "or pass --force if you were asked to take it over")
@@ -314,6 +515,7 @@ class ChromeTarget(Target):
         return self.head(pid)
 
     def cmd_close(self, args, opts):
+        self.sync()  # owners as of now, including other daemons' claims
         pids = self.close_targets(args, opts)
         for pid in pids:
             try:
@@ -362,10 +564,10 @@ class ChromeTarget(Target):
         armed = self.try_call(pid, fkey, "arm", {"ref": ref})
         button = "right" if opts.get("right") else "left"
         base = {"x": x, "y": y, "button": button}
-        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        evs = [{"type": "mouseMoved", "x": x, "y": y}]
         for n in ((1, 2) if opts.get("double") else (1,)):
-            self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mousePressed", "clickCount": n})
-            self.cdp(pid, "Input.dispatchMouseEvent", {**base, "type": "mouseReleased", "clickCount": n})
+            evs += [{**base, "type": "mousePressed", "clickCount": n}, {**base, "type": "mouseReleased", "clickCount": n}]
+        self.mouse_events(pid, evs)
         if not armed:
             return True
         return self.try_call(pid, fkey, "fired") is not False
@@ -384,14 +586,19 @@ class ChromeTarget(Target):
         except Exception:
             href = ""
         what = f"clicked {desc}"
-        p = self._point(pid, info, desc, opts)
-        xy = (p["x"], p["y"]) if fkey == 0 else self.frame_point(pid, fkey, p, desc, opts)
+        p = self._point(pid, info, desc, opts)  # also refuses a covered target (unless --force)
+        hidden = self.is_hidden(pid)
+        xy = None
+        if not hidden:
+            xy = (p["x"], p["y"]) if fkey == 0 else self.frame_point(pid, fkey, p, desc, opts)
         ok = bool(xy) and self.mouse_clicked(pid, fkey, ref, xy[0], xy[1], opts)
-        if xy and not ok:  # something moved (a late layout shift, an animation): aim again once
+        if xy and not ok:  # visible tab, something moved (a frame scrolled into view, a late layout shift): aim
+            # again once; trusted events in a visible tab cost milliseconds
             p = self._point(pid, info, desc, opts)
             xy = (p["x"], p["y"]) if fkey == 0 else self.frame_point(pid, fkey, p, desc, opts)
             ok = bool(xy) and self.mouse_clicked(pid, fkey, ref, xy[0], xy[1], opts)
-        if not ok:  # no mouse path to it: the page-level event (what a script's el.click() does)
+        if not ok:  # no mouse path to it (a background tab, a frame we can't place): the page-level event, what a
+            # script's el.click() does
             if not self.frame_call(pid, fkey, "click", {"ref": ref, "right": bool(opts.get("right")),
                                                         "double": bool(opts.get("double"))}):
                 raise UserError(f"{desc} is gone: run `snapshot` again")
@@ -407,10 +614,13 @@ class ChromeTarget(Target):
         pid = self.pid_for(opts)
         info, desc = self.target_ref(pid, args[0])
         p = self._point(pid, info, desc, {"force": True})
+        if self.is_hidden(pid) and info["fkey"] == 0:  # page-level hover events on the element itself
+            self.main_eval(pid, SYNTH_REF_JS % (json.dumps(info["local"]), json.dumps("hover")))
+            return self.after(pid, self.urls.get(pid, ""), f"hovering {desc}", opts)
         xy = (p["x"], p["y"]) if info["fkey"] == 0 else self.frame_point(pid, info["fkey"], p, desc, {"force": True})
         if not xy:
             raise UserError("couldn't place that frame on the page to hover in it (use click, or a ref in the main frame)")
-        self.cdp(pid, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": xy[0], "y": xy[1]})
+        self.mouse_move(pid, xy[0], xy[1])
         return self.after(pid, self.urls.get(pid, ""), f"hovering {desc}", opts)
 
     def cmd_type(self, args, opts):
@@ -426,15 +636,26 @@ class ChromeTarget(Target):
         f = self.frame_call(pid, info["fkey"], "focus", {"ref": info["local"], "append": bool(opts.get("append"))})
         if not f:
             raise UserError(f"{desc} is gone: run `snapshot` again")
+        datey = False
         if f.get("active"):
             if text:
                 self.cdp(pid, "Input.insertText", {"text": text})
+                if info["fkey"] == 0 and not opts.get("submit"):
+                    try:
+                        probe = self.main_eval(pid, FIELD_JS % (json.dumps(info["local"]), json.dumps("probe")))
+                        datey = bool(probe and probe.get("datey"))
+                    except UserError:
+                        pass
             elif not opts.get("append"):
                 self.keys(pid, "Backspace")
         else:
             self.frame_call(pid, info["fkey"], "fill", {"ref": info["local"], "text": text,
                                                         "append": bool(opts.get("append"))})
         what = f"typed {len(text)} chars into {desc}"
+        if datey:  # a date field: a key event, then change + blur, so the site's date picker takes the value
+            self.keys(pid, "End")
+            self.main_eval(pid, FIELD_JS % (json.dumps(info["local"]), json.dumps("commit")))
+            what += " (and left the field, so the date sticks)"
         if opts.get("submit"):
             self.keys(pid, "Enter")
             what += " + Enter"
@@ -481,7 +702,7 @@ class ChromeTarget(Target):
             if not r:
                 raise UserError(f"{desc} is gone: run `snapshot` again")
             y, h = r
-        time.sleep(0.3)
+        self.quiet(pid, cap=1.5, hold=0.3)
         self.wait_busy(pid, 3)
         what = f"scrolled {where}: {round(100 * y / h) if h else 100}% down"
         if opts.get("quiet") or opts.get("no-snap"):
@@ -510,8 +731,7 @@ class ChromeTarget(Target):
         what = args[0].strip()
         t = float(opts.get("timeout") or cfg.DEFAULT_TIMEOUT)
         if re.fullmatch(r"\d+(\.\d+)?", what):
-            time.sleep(min(float(what), 120000) / 1000)
-            return f"waited {what} ms"
+            return self.wait_ms(pid, float(what), opts)
         if what.startswith("text="):
             q = {"text": what[5:].strip('"')}
         elif re.search(r"[#.\[\]>:=]", what) or re.fullmatch(r"[a-z][a-z0-9-]*", what):
@@ -535,10 +755,23 @@ class ChromeTarget(Target):
         pid = self.pid_for(opts)
         js = args[0]
         params = {"returnByValue": True, "awaitPromise": True, "userGesture": True}
-        r = self.cdp(pid, "Runtime.evaluate", {**params, "expression": js})
+        t = max(10.0, float(opts.get("timeout") or 0))
+
+        def ev(expr):
+            try:
+                return self.ext("cdp", timeout=t, tabId=self.cid(pid), method="Runtime.evaluate",
+                                params={**params, "expression": expr})
+            except UserError as e:
+                if "didn't answer" not in str(e):
+                    raise
+                raise UserError(f"eval didn't finish within {t:g}s (a promise that never settles, or a long loop: a "
+                                "background tab runs timers about once a second, and media won't play there "
+                                "unless the tab is shown with `tab N --show`). Prefer `scroll`, `wait text=...`, "
+                                "or `--timeout N` for longer scripts")
+        r = ev(js)
         exc = r.get("exceptionDetails")
         if exc and re.search(r"SyntaxError|Illegal return", json.dumps(exc)):
-            r = self.cdp(pid, "Runtime.evaluate", {**params, "expression": f"(() => {{ {js} }})()"})
+            r = ev(f"(() => {{ {js} }})()")
             exc = r.get("exceptionDetails")
         if exc:
             d = (exc.get("exception") or {}).get("description") or exc.get("text") or "error"
