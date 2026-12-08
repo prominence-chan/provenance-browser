@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Provenance Browser Bridge icon (48 px and up): a terminal prompt on an orange sun, on a dark tile -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2e35"/><stop offset="1" stop-color="#0b0c0f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.62" stop-color="#ff8a1f" stop-opacity="0.5"/><stop offset="1" stop-color="#ff8a1f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.26" r="0.8">
+      <stop offset="0" stop-color="#ffd06a"/><stop offset="0.34" stop-color="#ff9a26"/>
+      <stop offset="0.7" stop-color="#ea620c"/><stop offset="1" stop-color="#7a2c04"/>
+    </radialGradient>
+    <clipPath id="clip"><rect width="128" height="128" rx="29"/></clipPath>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="url(#tile)"/>
+  <circle cx="64" cy="64" r="60" fill="url(#glow)" clip-path="url(#clip)"/>
+  <circle cx="64" cy="64" r="42" fill="url(#sun)"/>
+  <g fill="none" stroke="#17100a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M43 47 L58 61.5 L43 76"/>
+    <path d="M66 77 H86"/>
+  </g>
+  <rect x="0.75" y="0.75" width="126.5" height="126.5" rx="28.25" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>
+</svg>
