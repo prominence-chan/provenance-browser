@@ -29,6 +29,7 @@ const attached = new Set();
 const logs = new Map();          // tabId -> {console: [], net: Map(requestId -> entry)}
 const events = {newTabs: [], downloads: [], openers: {}};
 const glowAt = new Map();        // tabId -> last time the glow was (re)shown
+const frameWaiters = new Map();  // tabId -> resolver for first Page.screencastFrame
 let idleTimer = null;
 
 // ------------------------------------------------------------------ utils
@@ -168,7 +169,7 @@ chrome.tabs.onCreated.addListener(async tab => {
     await chrome.tabs.group({tabIds: [tab.id], groupId: opener.groupId});
   } catch (e) {}
 });
-chrome.tabs.onRemoved.addListener(id => { attached.delete(id); logs.delete(id); glowAt.delete(id); });
+chrome.tabs.onRemoved.addListener(id => { attached.delete(id); logs.delete(id); glowAt.delete(id); frameWaiters.delete(id); });
 chrome.downloads.onChanged.addListener(async d => {
   if (!d.state || d.state.current !== 'complete') return;
   const [it] = await chrome.downloads.search({id: d.id});
@@ -200,6 +201,12 @@ function bucket(tabId) {
 const argText = a => a.value !== undefined ? (typeof a.value === 'string' ? a.value : JSON.stringify(a.value))
                                             : (a.description || a.type);
 chrome.debugger.onEvent.addListener((src, method, p) => {
+  if (method === 'Page.screencastFrame') {
+    chrome.debugger.sendCommand({tabId: src.tabId}, 'Page.screencastFrameAck', {sessionId: p.sessionId}).catch(() => {});
+    const wake = frameWaiters.get(src.tabId);
+    if (wake) { frameWaiters.delete(src.tabId); wake(); }
+    return;
+  }
   const b = bucket(src.tabId);
   const push = e => { b.console.push(e); if (b.console.length > LOG_CAP) b.console.shift(); };
   if (method === 'Runtime.consoleAPICalled') {
@@ -228,6 +235,7 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
 });
 chrome.debugger.onDetach.addListener(async (src, reason) => {
   attached.delete(src.tabId);
+  frameWaiters.delete(src.tabId);
   if (reason === 'canceled_by_user') {  // the human hit "Cancel" on Chrome's debugging bar: that's a stop
     await chrome.storage.local.set({paused: true});
     pauseNow('cancelled from the debugging bar');
@@ -304,15 +312,37 @@ const OPS = {
     } else await glow(tabId);
     await attach(tabId);
     if (method !== 'Page.captureScreenshot') return chrome.debugger.sendCommand({tabId}, method, params || {});
-    // a background tab may not paint: if the capture stalls, show the tab for a moment, then give the human's tab back
+    // a background or occluded tab may not paint: wake its compositor via a tiny CDP screencast without ever
+    // activating the tab or focusing Chrome, then capture and stop the screencast
     const shot = () => chrome.debugger.sendCommand({tabId}, method, params || {});
     const timeout = ms => new Promise((_, rej) => setTimeout(() => rej(new Error('capture timed out')), ms));
-    try { return await Promise.race([shot(), timeout(6000)]); } catch (e) {
-      const tab = await chrome.tabs.get(tabId);
-      const [prev] = await chrome.tabs.query({active: true, windowId: tab.windowId});
-      await chrome.tabs.update(tabId, {active: true});
-      try { await sleep(300); return await Promise.race([shot(), timeout(10000)]); }
-      finally { if (prev && prev.id !== tabId) await chrome.tabs.update(prev.id, {active: true}).catch(() => {}); }
+    const wakeAndShot = async () => {
+      let started = false;
+      try {
+        const firstFrame = new Promise(r => {
+          const t = setTimeout(() => { frameWaiters.delete(tabId); r(); }, 400);
+          frameWaiters.set(tabId, () => { clearTimeout(t); r(); });
+        });
+        try {
+          await chrome.debugger.sendCommand({tabId}, 'Page.startScreencast', {
+            format: 'jpeg', quality: 10, maxWidth: 32, maxHeight: 32, everyNthFrame: 1,
+          });
+          started = true;
+        } catch (e) {
+          frameWaiters.delete(tabId);
+        }
+        if (started) await firstFrame;
+        return await Promise.race([shot(), timeout(10000)]);
+      } finally {
+        frameWaiters.delete(tabId);
+        if (started) await chrome.debugger.sendCommand({tabId}, 'Page.stopScreencast', {}).catch(() => {});
+      }
+    };
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.active) return await wakeAndShot();
+    try { return await Promise.race([shot(), timeout(3000)]); } catch (e) {
+      if (e.message !== 'capture timed out') throw e;
+      return await wakeAndShot();
     }
   },
   // a whole mouse sequence in one op: sent back to back (CDP keeps their order) instead of one round trip each,

@@ -150,13 +150,30 @@ class ChromeExtension(unittest.TestCase):
 
     def test_04_screenshots(self):
         self.b("open", self.base + "/index.html")
-        out = self.b("screenshot")
-        m = re.search(r"^(\S+\.jpg) \((\d+)x(\d+) jpeg, ~\d+ image tokens\)", out)
-        self.assertTrue(m, out)
-        self.assertLessEqual(max(int(m.group(2)), int(m.group(3))), 1024)
-        self.assertIn("(200x100 jpeg", self.b("screenshot", "--region", "0,0,200,100"))
-        self.assertRegex(self.b("screenshot", "--marks", "--scale", "0.5"), r"\d+ refs marked")
-        self.assertEqual(self.b("eval", "document.querySelectorAll('[data-bpy-ui=marks]').length").strip(), "0")
+        # ensure the user's tab stays active and no tab activation happens while capturing a background agent tab
+        before = self.sw.evaluate("""async () => {
+            globalThis.__activated = [];
+            globalThis.__onAct = info => globalThis.__activated.push(info.tabId);
+            chrome.tabs.onActivated.addListener(globalThis.__onAct);
+            const tabs = await chrome.tabs.query({active: true});
+            return tabs.map(t => ({id: t.id, url: t.url}));
+        }""")
+        try:
+            out = self.b("screenshot")
+            m = re.search(r"^(\S+\.jpg) \((\d+)x(\d+) jpeg, ~\d+ image tokens\)", out)
+            self.assertTrue(m, out)
+            self.assertLessEqual(max(int(m.group(2)), int(m.group(3))), 1024)
+            self.assertIn("(200x100 jpeg", self.b("screenshot", "--region", "0,0,200,100"))
+            self.assertRegex(self.b("screenshot", "--marks", "--scale", "0.5"), r"\d+ refs marked")
+            self.assertEqual(self.b("eval", "document.querySelectorAll('[data-bpy-ui=marks]').length").strip(), "0")
+        finally:
+            after = self.sw.evaluate("""async () => {
+                chrome.tabs.onActivated.removeListener(globalThis.__onAct);
+                const tabs = await chrome.tabs.query({active: true});
+                return {activated: globalThis.__activated, active: tabs.map(t => ({id: t.id, url: t.url}))};
+            }""")
+        self.assertEqual(after["activated"], [], f"screenshot flipped tab focus: {after}")
+        self.assertEqual(after["active"], before)
 
     def test_05_find_batch_upload(self):
         self.b("open", self.base + "/long.html")
