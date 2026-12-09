@@ -120,15 +120,19 @@ async function addToGroup(tab) {
 }
 function info(t) { return {id: t.id, title: t.title || '', url: t.pendingUrl || t.url || '', active: t.active,
                            status: t.status, opener: t.openerTabId ?? null}; }
-async function waitLoad(tabId, timeout = 15000) {
-  const end = Date.now() + timeout;
+async function waitLoad(tabId, timeout = 15000, url = null) {
+  // url: the page being opened; a new tab sits on about:blank until that navigation commits, which in a busy Chrome
+  // (several tabs opened at once) can take longer than the grace period, so it doesn't count as loaded before then
+  // (at most 5 s: a download link leaves the tab blank for good)
+  const start = Date.now(), end = start + timeout;
   await sleep(150);
   let sawLoading = false;
   while (Date.now() < end) {
     let t;
     try { t = await chrome.tabs.get(tabId); } catch (e) { return null; }
+    const blank = url && url !== 'about:blank' && (!t.url || t.url === 'about:blank') && Date.now() < start + 5000;
     if (t.status === 'loading') sawLoading = true;
-    else if (t.status === 'complete' && (sawLoading || Date.now() > end - timeout + 600)) return t;
+    else if (t.status === 'complete' && !blank && (sawLoading || Date.now() > start + 600)) return t;
     await sleep(100);
   }
   return chrome.tabs.get(tabId).catch(() => null);
@@ -256,7 +260,7 @@ const OPS = {
       await addToGroup(tab);
     }
     await glow(tab.id).catch(() => {});
-    const t = await waitLoad(tab.id, timeout || 30000);
+    const t = await waitLoad(tab.id, timeout || 30000, url);
     return info(t || tab);
   },
   async tab({tabId}) { return info(await ourTab(tabId)); },

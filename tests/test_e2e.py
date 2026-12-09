@@ -130,6 +130,16 @@ ci.oninput = () => setTimeout(() => { const q = ci.value.toLowerCase();
 cl.onclick = e => { const o = e.target.closest('[role=option]'); if (!o) return; ci.value = o.textContent; cl.hidden = true;
   out.textContent = 'city:' + o.textContent; };
 </script>""",
+    # date fields: d0 takes typed text, d1 only 1 s after the last keyup (and puts the old date back when left
+    # sooner, like the AKC event search's picker), d2 never
+    "dates.html": """<!doctype html><title>Dates</title>
+<label>From <input id=d0 placeholder="MM/DD/YYYY" value="12/08/2026"></label>
+<label>To <input id=d1 placeholder="MM/DD/YYYY" value="12/08/2026"></label>
+<label>Until <input id=d2 placeholder="MM/DD/YYYY" value="12/08/2026"></label>
+<script>let applied = d1.value, t;
+d1.addEventListener('keyup', () => { clearTimeout(t); t = setTimeout(() => applied = d1.value, 1000); });
+d1.addEventListener('blur', () => setTimeout(() => d1.value = applied, 30));
+d2.addEventListener('blur', () => setTimeout(() => d2.value = '12/08/2026', 30));</script>""",
     "overlay.html": """<!doctype html><title>Overlay</title><button onclick="out.textContent='did it'">Do it</button>
 <div id=out>idle</div><div id=ov style="position:fixed;inset:0;background:#0007;display:flex;align-items:center;
 justify-content:center"><div style="background:#fff;padding:20px"><p>Cookies?</p>
@@ -560,6 +570,16 @@ class BrowserTool(unittest.TestCase):
         self.assertIn("no shot#999", self.b("view", "shot#999", ok=False))
         del shot
 
+
+    def test_27_date_fields_stick_or_say_so(self):
+        """A typed date is checked after leaving the field: kept, kept after a retry with a pause (a picker that
+        applies typed text on a debounce), or reported as put back."""
+        self.b("open", self.base + "/dates.html", "--no-snap")
+        self.assertIn("so the date sticks", self.b("type", "#d0", "05/01/2027"))
+        self.assertIn("typed again with a pause and it took", self.b("type", "#d1", "05/31/2027"))
+        self.assertIn("!! the page put back '12/08/2026'", self.b("type", "#d2", "06/30/2027"))
+        self.assertEqual(json.loads(self.b("eval", "[d0.value, d1.value, d2.value]")),
+                         ["05/01/2027", "05/31/2027", "12/08/2026"])
 
 class IdleShutdown(unittest.TestCase):
     def test_idle_exit_and_restart(self):

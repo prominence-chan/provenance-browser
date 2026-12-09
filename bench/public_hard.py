@@ -35,6 +35,9 @@ How we adapt the judges to Claude Code transcripts (both configs get exactly the
   Response.
 - Odysseys: the trajectory is placed before the rubric item in the user message (same text otherwise) so the rubric
   calls of one run share a prompt prefix.
+- Majority of JUDGE_VOTES (default 3, $BENCH_JUDGE_VOTES): every judgment (the WebJudge outcome; each Odysseys rubric
+  item) is made that many times by the same judge on the same input and the majority counts. Every verdict is kept
+  (judge_votes in the run record). Runs without judge_votes were judged once.
 """
 import json, os, random, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +46,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 JUDGE_MODEL = os.environ.get("BENCH_JUDGE_MODEL", "claude-sonnet-5-5")
 SEED = 20261207
+JUDGE_VOTES = int(os.environ.get("BENCH_JUDGE_VOTES") or 3)
 MAX_IMAGES, OBS_CHARS, HISTORY_CHARS = 20, 2000, 150_000
 HARNESS_TOOLS = ("ToolSearch", "Skill", "TodoWrite")
 
@@ -237,6 +241,16 @@ def status_of(text):
     return bool(m and m.group(1).lower() == "success")
 
 
+def voted(system, content, votes=None):
+    """The same judge call VOTES times (default JUDGE_VOTES), concurrently. Returns (majority verdict, [verdict per
+    call], [text per call], tokens). A call that returns nothing counts as a failure vote, as with a single call."""
+    n = max(1, votes or JUDGE_VOTES)
+    with ThreadPoolExecutor(n) as ex:
+        res = list(ex.map(lambda _: claude_judge(system, content), range(n)))
+    verdicts = [status_of(out) for out, _ in res]
+    return sum(verdicts) * 2 > n, verdicts, [out for out, _ in res], sum(t for _, t in res)
+
+
 _KP_LOCK = threading.Lock()
 
 
@@ -273,9 +287,10 @@ def webjudge(task_id, task, transcript, cache_path):
         text = WJ_OUTCOME_USER.format(task=task, key_points=kp, last_actions=actions, thoughts=thoughts)
     else:
         text = WJ_OUTCOME_USER_NOIMG.format(task=task, key_points=kp, last_actions=actions)
-    out, tok = claude_judge(WJ_OUTCOME_SYSTEM, [{"type": "text", "text": text}] + img_blocks(imgs))
-    ok = status_of(out)
-    return ok, float(ok), {"why": out[-600:], "judge_tokens": tok, "steps": len(steps), "images": len(imgs)}
+    ok, votes, outs, tok = voted(WJ_OUTCOME_SYSTEM, [{"type": "text", "text": text}] + img_blocks(imgs))
+    why = next((o for o, v in zip(outs, votes) if v == ok), outs[0])  # a reason on the majority's side
+    return ok, float(ok), {"why": why[-600:], "votes": votes, "whys": [o[-600:] for o in outs], "judge_tokens": tok,
+                           "steps": len(steps), "images": len(imgs)}
 
 
 def odysseys_judge(task, rubrics, transcript):
@@ -296,16 +311,18 @@ def odysseys_judge(task, rubrics, transcript):
             lines.append(f"Verification: {str(r['verification']).strip()}")
         text = (f"User Task (context only): {task}\n\nEvaluate ONLY this rubric item:\n" + "\n".join(lines) +
                 f"\n\nDecide whether the rubric ({rid}) is satisfied. Use the required 'Thoughts:' / 'Status:' format.")
-        out, tok = claude_judge(OD_SYSTEM, prefix + [{"type": "text", "text": text}])
-        return rid, status_of(out), out[-300:], tok
+        ok, votes, outs, tok = voted(OD_SYSTEM, prefix + [{"type": "text", "text": text}])
+        why = next((o for o, v in zip(outs, votes) if v == ok), outs[0])
+        return rid, ok, why[-300:], tok, votes
 
-    with ThreadPoolExecutor(3) as ex:
+    with ThreadPoolExecutor(max(1, 3 // max(1, JUDGE_VOTES))) as ex:  # about 3 judge calls at a time either way
         res = list(ex.map(one, list(rubrics.items())))
-    scores = {rid: int(ok) for rid, ok, _, _ in res}
+    scores = {rid: int(ok) for rid, ok, *_ in res}
     mean = sum(scores.values()) / len(scores) if scores else 0.0
     perfect = bool(scores) and all(scores.values())
-    return perfect, mean, {"rubrics": scores, "why": {rid: w for rid, _, w, _ in res},
-                           "judge_tokens": sum(t for *_, t in res), "steps": len(steps) - 1, "images": len(imgs)}
+    return perfect, mean, {"rubrics": scores, "why": {rid: w for rid, _, w, *_ in res},
+                           "votes": {rid: v for rid, *_, v in res}, "judge_tokens": sum(r[3] for r in res),
+                           "steps": len(steps) - 1, "images": len(imgs)}
 
 
 # --- subsets -------------------------------------------------------------------------------------------------------
@@ -509,7 +526,7 @@ def rejudge(suite, tag, first=None):
         rid, _ = ht.new_run(r["task"])
         ok, why, score, jd = ht.check(rid, final, out)
         return r, dict(ok=bool(ok and final), score=round(score or 0, 3), judge_tokens=jd.get("judge_tokens", 0),
-                       why=why, jd=jd, rid=d["rid"])
+                       votes=jd.get("votes"), why=why, jd=jd, rid=d["rid"])
 
     with ThreadPoolExecutor(2) as ex:
         res = list(ex.map(one, todo))
@@ -524,6 +541,8 @@ def rejudge(suite, tag, first=None):
             print(f"{r['config']:3} {r['task']} {r['ok']!s:5} -> {n['ok']!s:5} score {r.get('score')} -> {n['score']}")
             r.setdefault("old_ok", r["ok"])  # the first verdict stays in the record
             r.update(ok=n["ok"], score=n["score"], judge_tokens=n["judge_tokens"], rejudged=True)
+            if n["votes"] is not None:
+                r["judge_votes"] = n["votes"]
     new = {(r["tag"], r["config"], r["task"], r["time"]): r for r in todo}
     recs = [json.loads(l) for l in open(rf)]  # re-read: a bench run may have appended meanwhile
     recs = [new.get((r["tag"], r["config"], r["task"], r["time"]), r) for r in recs]

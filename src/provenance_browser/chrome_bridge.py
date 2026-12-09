@@ -62,7 +62,10 @@ FIELD_JS = r"""(() => { const ref = %s, mode = %s;
     for (const h of root.querySelectorAll('*')) if (h.shadowRoot) { const r = find(h.shadowRoot); if (r) return r; }
     return null; };
   const el = find(document); if (!el) return null;
-  if (mode === 'commit') { el.dispatchEvent(new Event('change', {bubbles: true})); el.blur(); return el.value; }
+  const root = el.getRootNode(), active = () => (root.activeElement || document.activeElement) === el;
+  if (mode === 'commit') { el.dispatchEvent(new Event('change', {bubbles: true})); return active(); }
+  if (mode === 'blur') { if (active()) el.blur(); return el.value; }
+  if (mode === 'value') return el.value;
   const s = [el.type, el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete'),
              el.getAttribute('data-testid'), typeof el.className === 'string' ? el.className : ''].join(' ');
   return {datey: ['date', 'datetime-local', 'month', 'week', 'time'].includes(el.type)
@@ -250,6 +253,9 @@ class ChromeTarget(Target):
                 if pid is not None:
                     self._drop(pid)
                 raise UserError(f"tab {pid} is gone or was taken out of the {cfg.GROUP} group (see `tabs`)")
+            m = re.search(r'Cannot access contents of (?:url|the page) "?([^"\s]*)', msg)
+            if m and "tabId" in params:  # Chrome's words for a page an extension may not script
+                raise UserError(self.unscriptable(self.ids.get(params["tabId"]), m.group(1)))
             raise
         openers = (events or {}).get("newTabOpeners") or {}
         for cid in (events or {}).get("newTabs", []):
@@ -263,6 +269,13 @@ class ChromeTarget(Target):
             for sink in self.dl_sinks or [self.dl_lines]:
                 sink.append(f"downloaded: {d['filename']} ({d.get('bytes', 0)} bytes)")
         return result
+
+    @staticmethod
+    def unscriptable(pid, url):
+        if url in ("", "about:blank"):
+            return (f"tab {pid} is blank (about:blank): there is no page to read or run scripts in yet. Load one with "
+                    f"`open <url> --tab {pid}` (`open <url> --new-tab` opens a tab that is already on the page)")
+        return f"tab {pid} shows {clip(url, 100)}, which the extension can't script (only http(s) pages)"
 
     def _pid(self, cid, url=None):
         if cid not in self.ids:
@@ -318,7 +331,7 @@ class ChromeTarget(Target):
             try:
                 pid = int(str(tab).strip().removeprefix("tab").strip())
             except ValueError:
-                raise UserError(f"--tab takes a tab number (see `tabs`), not {tab!r}")
+                raise UserError(f"--tab takes a tab number from `tabs` (e.g. --tab 3), not {tab!r}")
             if pid not in self.cids:
                 self.sync()
             if pid not in self.cids:
@@ -570,7 +583,29 @@ class ChromeTarget(Target):
         if fresh or pid not in self.owner and pid in self.new_tabs:
             self.claim(pid)
         self.set_current(pid)
+        if url == "about:blank":
+            return (self.head(pid) + f"\na blank tab: load a page in it with `open <url> --tab {pid}` before reading "
+                    "or scripting it (or open each tab straight on its page with `open <url> --new-tab`)")
+        self.off_blank(pid, url, load)
         return self._landed(pid, opts)
+
+    def off_blank(self, pid, url, secs):
+        """A new tab starts on about:blank and an older extension may report it loaded before the navigation commits
+        (several tabs opened at once in a busy Chrome): wait until the page is really there, so the next command
+        doesn't land in the blank one. A download link leaves the tab blank for good: that ends the wait."""
+        secs = min(secs, 10.0)
+        end, saved = time.time() + secs, len(self.saved)
+        while len(self.saved) == saved:
+            try:
+                if self.main_eval(pid, "location.href", timeout=5) not in ("about:blank", ""):
+                    return
+            except UserError as e:
+                if "is blank (about:blank)" not in str(e):
+                    return  # anything else is for the next step to report
+            if time.time() >= end:
+                raise UserError(f"tab {pid} is still blank (about:blank) {secs:g}s after `open {clip(url, 80)}`: the "
+                                f"page never started loading. Try `open {clip(url, 80)} --tab {pid}` again")
+            self.nap(0.2)
 
     def _landed(self, pid, opts):
         self.views.pop(pid, None)
@@ -719,6 +754,44 @@ class ChromeTarget(Target):
         self.mouse_move(pid, xy[0], xy[1])
         return self.after(pid, self.urls.get(pid, ""), f"hovering {desc}", opts)
 
+    def type_keys(self, pid, text):
+        """Key by key, as a person types (masked date fields react per keystroke: the AKC event search overtypes its
+        MM/DD/YYYY mask on each digit's keydown); long or non-ASCII text goes in at once."""
+        if len(text) <= 40 and all(" " <= c <= "~" for c in text):
+            for ch in text:
+                self.keys(pid, ch)
+        else:
+            self.cdp(pid, "Input.insertText", {"text": text})
+
+    def commit_date(self, pid, info, text, old, opts):
+        """Leave a date field as a person would (a key event, change, Tab), so the site's date picker applies the typed
+        text, and check it did: some pickers apply typed text only after a pause (a debounce; the AKC event search
+        waits 3 s after the last keyup) and put the old date back when the field is left sooner. Then once more with
+        that pause; if the old date still comes back, say so instead of claiming it stuck."""
+        ref = json.dumps(info["local"])
+
+        def leave():
+            typed = self.main_eval(pid, FIELD_JS % (ref, json.dumps("value")))
+            self.keys(pid, "End")
+            if self.main_eval(pid, FIELD_JS % (ref, json.dumps("commit"))):
+                self.keys(pid, "Tab")
+            self.main_eval(pid, FIELD_JS % (ref, json.dumps("blur")))
+            self.nap(0.3)
+            return typed, self.main_eval(pid, FIELD_JS % (ref, json.dumps("value")))
+
+        typed, got = leave()
+        if not old or opts.get("append") or typed == old or got != old:  # (an emptied field is an autocomplete's doing)
+            return " (and tabbed out of the field, so the date sticks)"
+        f = self.frame_call(pid, info["fkey"], "focus", {"ref": info["local"], "append": False})
+        if f and f.get("active"):
+            self.type_keys(pid, text)
+            self.nap(3.5)
+            typed, got = leave()
+            if got != old:
+                return " (the page put the old date back at first; typed again with a pause and it took)"
+        return (f"\n!! the page put back {old!r} when the field was left: its date picker didn't take the typed date. "
+                "Pick the date in its calendar instead")
+
     def cmd_type(self, args, opts):
         if len(args) < 2:
             raise UserError('usage: type <ref|css> "<text>" [--submit] [--append]')
@@ -732,26 +805,27 @@ class ChromeTarget(Target):
         f = self.frame_call(pid, info["fkey"], "focus", {"ref": info["local"], "append": bool(opts.get("append"))})
         if not f:
             raise UserError(f"{desc} is gone: run `snapshot` again")
-        datey = False
+        datey, old = False, None
         if f.get("active"):
             if text:
-                self.cdp(pid, "Input.insertText", {"text": text})
                 if info["fkey"] == 0 and not opts.get("submit"):
                     try:
                         probe = self.main_eval(pid, FIELD_JS % (json.dumps(info["local"]), json.dumps("probe")))
-                        datey = bool(probe and probe.get("datey"))
+                        datey, old = bool(probe and probe.get("datey")), (probe or {}).get("value")
                     except UserError:
                         pass
+                if datey:
+                    self.type_keys(pid, text)
+                else:
+                    self.cdp(pid, "Input.insertText", {"text": text})
             elif not opts.get("append"):
                 self.keys(pid, "Backspace")
         else:
             self.frame_call(pid, info["fkey"], "fill", {"ref": info["local"], "text": text,
                                                         "append": bool(opts.get("append"))})
         what = f"typed {len(text)} chars into {desc}"
-        if datey:  # a date field: a key event, then change + blur, so the site's date picker takes the value
-            self.keys(pid, "End")
-            self.main_eval(pid, FIELD_JS % (json.dumps(info["local"]), json.dumps("commit")))
-            what += " (and left the field, so the date sticks)"
+        if datey:
+            what += self.commit_date(pid, info, text, old, opts)
         if opts.get("submit"):
             self.keys(pid, "Enter")
             what += " + Enter"
@@ -849,6 +923,8 @@ class ChromeTarget(Target):
         if not args:
             raise UserError('usage: eval "<js>"')
         pid = self.pid_for(opts)
+        if self.urls.get(pid, "x") in ("", "about:blank") and self.url_of(pid) in ("", "about:blank"):
+            raise UserError(self.unscriptable(pid, "about:blank"))  # some Chromes allow it, Chrome doesn't: same answer
         js = args[0]
         params = {"returnByValue": True, "awaitPromise": True, "userGesture": True}
         t = max(10.0, float(opts.get("timeout") or 0))

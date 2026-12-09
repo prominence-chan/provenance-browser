@@ -391,6 +391,7 @@ class Logins(unittest.TestCase):
 
     def test_login_target_is_chrome_unless_own_is_explicit(self):
         from provenance_browser.daemon import Hub
+        from provenance_browser.util import UserError  # this module's own (test_sharing re-imports the package)
         h = Hub("headless", None, 0)  # no bridge
         h.own_target = lambda opts: "own"
         self.assertEqual(h.login_target({"target": "own"}), "own")

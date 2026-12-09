@@ -317,6 +317,41 @@ class ChromeExtension(unittest.TestCase):
         self.b("close", a)
         self.b("close", b)
 
+    def test_13_blank_tabs_and_new_tabs_land(self):
+        """A blank tab says so instead of Chrome's permission error; tabs opened together are each on their page when
+        `open --new-tab` returns, so a script sent to them right after works."""
+        out = self.b("open", "about:blank", "--new-tab")
+        blank = re.search(r"tab (\d+)", out).group(1)
+        self.assertIn(f"open <url> --tab {blank}", out)
+        out = self.b("eval", "1+1", "--tab", blank, ok=False)
+        self.assertIn(f"tab {blank} is blank (about:blank)", out)
+        self.assertNotIn("manifest", out)
+        self.assertIn("--tab takes a tab number from `tabs`", self.b("eval", "1", "--tab", "tt0111161", ok=False))
+        outs = [None] * 4
+
+        def opener(i):
+            outs[i] = self.b("open", f"{self.base}/second.html?n={i}", "--new-tab", "--no-snap")
+        ths = [threading.Thread(target=opener, args=(i,)) for i in range(4)]
+        for th in ths:
+            th.start()
+        for th in ths:
+            th.join()
+        tabs = [re.search(r"tab (\d+)", o).group(1) for o in outs]
+        for i, t in enumerate(tabs):
+            self.assertEqual(self.b("eval", "location.search", "--tab", t).strip(), f"?n={i}")
+        for t in tabs + [blank]:
+            self.b("close", t)
+
+
+    def test_14_date_fields_stick_or_say_so(self):
+        """A typed date is checked after leaving the field: kept, kept after a retry with a pause (a picker that
+        applies typed text on a debounce), or reported as put back."""
+        self.b("open", self.base + "/dates.html", "--no-snap")
+        self.assertIn("so the date sticks", self.b("type", "#d0", "05/01/2027"))
+        self.assertIn("typed again with a pause and it took", self.b("type", "#d1", "05/31/2027"))
+        self.assertIn("!! the page put back '12/08/2026'", self.b("type", "#d2", "06/30/2027"))
+        self.assertEqual(json.loads(self.b("eval", "[d0.value, d1.value, d2.value]")),
+                         ["05/01/2027", "05/31/2027", "12/08/2026"])
 
 def ws_frame(obj):
     """A masked client->server websocket text frame."""

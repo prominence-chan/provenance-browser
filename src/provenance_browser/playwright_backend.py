@@ -8,6 +8,17 @@ from .util import UserError, check_files, clip, normalize_url, page_js, page_js_
 from .vision import POINT_RE
 
 
+
+# Whether a field takes a date (same test as the chrome target's FIELD_JS probe), its value, and whether it's a plain
+# text box (per-key typing and select_text work there; a native date input gets fill).
+DATE_PROBE_JS = r"""el => { const s = [el.type, el.name, el.id, el.placeholder, el.getAttribute('aria-label'),
+  el.getAttribute('autocomplete'), el.getAttribute('data-testid'),
+  typeof el.className === 'string' ? el.className : ''].join(' ');
+  return {datey: el.tagName === 'INPUT' && (['date', 'datetime-local', 'month', 'week', 'time'].includes(el.type)
+                 || /date|mm\/dd|dd\/mm|yyyy|check.?in|check.?out|arrival|departure/i.test(s)),
+          texty: el.tagName === 'INPUT' && ['text', 'search', 'tel', ''].includes(el.type), value: el.value}; }"""
+
+
 class OwnTarget(Target):
     kind = "own"
 
@@ -111,7 +122,7 @@ class OwnTarget(Target):
             try:
                 pid = int(str(tab).strip().removeprefix("tab").strip())
             except ValueError:
-                raise UserError(f"--tab takes a tab number (see `tabs`), not {tab!r}")
+                raise UserError(f"--tab takes a tab number from `tabs` (e.g. --tab 3), not {tab!r}")
             if pid not in self.pages:
                 raise UserError(f"no tab {tab} (see `tabs`)")
             return pid, self.pages[pid]
@@ -440,16 +451,54 @@ class OwnTarget(Target):
           return ''; }""")
         refuse_sensitive(desc, sensitive, opts)
         before = page.url
+        probe = None
+        if text and not opts.get("append") and not opts.get("submit"):
+            probe = loc.evaluate(DATE_PROBE_JS)
         if opts.get("append"):
             loc.press("End")
             loc.press_sequentially(text)
+        elif probe and probe["datey"] and probe["texty"] and len(text) <= 40:
+            loc.select_text()
+            loc.press_sequentially(text)  # key by key: masked date fields react per keystroke
         else:
             loc.fill(text)
         what = f"typed {len(text)} chars into {desc}"
+        if probe and probe["datey"]:
+            what += self.commit_date(page, loc, text, probe)
         if opts.get("submit"):
             loc.press("Enter")
             what += " + Enter"
         return self.after(pid, before, what, opts)
+
+    def commit_date(self, page, loc, text, probe):
+        """Same as the chrome target: leave the field with a key event, change and Tab so the site's date picker takes
+        the typed text; if it puts the old date back, once more with a pause (pickers that apply typed text after a
+        debounce), and say so if it still does."""
+        old = probe["value"]
+
+        def leave():
+            typed = loc.input_value()
+            loc.press("End")
+            loc.dispatch_event("change")
+            if loc.evaluate("el => document.activeElement === el"):
+                loc.press("Tab")
+            page.wait_for_timeout(300)
+            return typed, loc.input_value()
+
+        typed, got = leave()
+        if not old or typed == old or got != old:  # (an emptied field is an autocomplete's doing, not a picker's)
+            return " (and tabbed out of the field, so the date sticks)"
+        if probe["texty"] and len(text) <= 40:
+            loc.select_text()
+            loc.press_sequentially(text)
+        else:
+            loc.fill(text)
+        page.wait_for_timeout(3500)
+        typed, got = leave()
+        if got != old:
+            return " (the page put the old date back at first; typed again with a pause and it took)"
+        return (f"\n!! the page put back {old!r} when the field was left: its date picker didn't take the typed date. "
+                "Pick the date in its calendar instead")
 
     def cmd_press(self, args, opts):
         if not args:

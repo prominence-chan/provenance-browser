@@ -21,6 +21,8 @@ pb   claude -p --no-chrome, WebFetch/WebSearch/Agent off, told to browse only wi
      $PB_CHROME_HOME (default ~/.provenance-browser); the bench leaves that daemon running and closes the tabs the
      run opened on the task's sites.
 cic  claude -p --chrome: default tools plus the Claude in Chrome extension driving the real Chrome.
+Both Claude configs run with background tasks off (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, Monitor disallowed): in
+`claude -p` a command left running in the background when the agent ends its turn dies with the run, unanswered.
 
 Codex CLI (`codex exec`, the CLI bundled in ChatGPT.app; model $CODEX_MODEL at $CODEX_EFFORT reasoning, default
 GPT-6.2-Sol at medium, the Codex default on this machine), --ephemeral, approvals and sandbox bypassed:
@@ -54,10 +56,14 @@ CFGS = ("pb", "cic", "pbx", "cxc")
 CHROME_SUITES = ("webvoyager", "om2w", "odysseys")  # pb/pbx drive the user's Chrome through the extension here (see the docstring)
 CHROME_HOME = os.path.expanduser(os.environ.get("PB_CHROME_HOME") or "~/.provenance-browser")
 SUFFIX = " Finish with one line starting 'ANSWER:' that contains the answer."
+# Headless `claude -p` ends the run when the agent ends its turn, so a command it backgrounded (Bash run_in_background,
+# Monitor) and meant to come back to dies with no answer. Both Claude configs run with background tasks off.
+NOBG_ENV = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+NOBG_TOOLS = "Monitor"
 NOFETCH = "Don't use curl, wget, Python HTTP libraries or any other way to fetch pages outside the browser."
 LOG_LOCK = threading.Lock()
 KEEP = ("time", "tag", "config", "task", "model", "ok", "tokens", "tok_in", "tok_out", "tool_calls", "tools",
-        "violations", "secs", "wall", "timed_out", "cost", "score", "judge", "judge_tokens", "week_pct")
+        "violations", "secs", "wall", "timed_out", "cost", "score", "judge", "judge_tokens", "judge_votes", "week_pct")
 OPEN_WEB = ("om2w", "odysseys")  # judged from the transcript; tasks roam the open web, so tab cleanup can't go by domain
 # The published numbers, per suite and config: (default tag, {task: tag override}). Hard suite: Provenance Browser
 # from "hard-0.3.1d" (this release; "hard-0.3.1" is the build before faster list scrolling, one-call custom dropdowns
@@ -331,16 +337,19 @@ def run_one(ht, suite, config, task, tag):
         full = (prompt + " Browse only with the `provenance-browser` CLI through Bash; you may Read the image and "
                 "downloaded files it prints. " + NOFETCH + SUFFIX + "\n\n<skill>\n" + skill() + "\n</skill>")
         cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--no-chrome",
-               "--disallowedTools", "WebFetch,WebSearch,Agent,Task", "--permission-mode", "bypassPermissions"]
+               "--disallowedTools", "WebFetch,WebSearch,Agent,Task," + NOBG_TOOLS,
+               "--permission-mode", "bypassPermissions"]
         cmd += ["--max-turns", str(turns)] if turns else []
+        env.update(NOBG_ENV)
     elif config == "cic":
         full = prompt + " Use the Claude in Chrome browser tools; you may read downloaded files from disk. " + \
             NOFETCH + SUFFIX
         cmd = ["claude", "-p", full, "--output-format", "stream-json", "--verbose", "--model", MODEL, "--chrome",
                "--permission-mode", "bypassPermissions"]
-        if suite in OPEN_WEB:  # same restriction as pb: the browser is the only way to the web
-            cmd += ["--disallowedTools", "WebFetch,WebSearch,Agent,Task"]
+        # same restriction as pb on the open web: the browser is the only way to the web; no background tasks anywhere
+        cmd += ["--disallowedTools", ("WebFetch,WebSearch,Agent,Task," if suite in OPEN_WEB else "") + NOBG_TOOLS]
         cmd += ["--max-turns", str(turns)] if turns else []
+        env.update(NOBG_ENV)
         tabs_before = chrome_tabs()
     else:
         cmd = [CODEX, "exec", "--json", "--skip-git-repo-check", "--ephemeral",
@@ -400,6 +409,8 @@ def run_one(ht, suite, config, task, tag):
     if suite in OPEN_WEB:
         rec.update(score=round(score or 0, 3), judge=getattr(ht, "JUDGE", ""), judge_tokens=jd.get("judge_tokens", 0),
                    week_pct=week_pct(out))
+        if jd.get("votes") is not None:  # every verdict of a majority-of-N judgment (bench/public_hard.py JUDGE_VOTES)
+            rec["judge_votes"] = jd["votes"]
     detail = dict(rec, suite=suite, rid=rid, answer=ans[:200].replace(os.path.expanduser("~"), "~"), why=why[:300],
                   tabs_closed=closed, judge_detail=jd)
     with LOG_LOCK:

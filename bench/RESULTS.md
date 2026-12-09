@@ -141,21 +141,27 @@ configs get identical treatment:
   by all runs. WebJudge judges only the action history, where official agents' answers appear as an action (Browser
   Use's "done" text). A Claude Code answer is plain text, so it goes in, in full, as the last action.
 - **Odysseys.** The final answer is the last step's response, in full.
+- **Votes.** The runs below were judged once each. Later runs are judged three times by the same judge on the same
+  input (each Odysseys rubric item too), the majority counts, and every verdict is kept in `judge_votes`.
 
 The agents are Claude Code with Claude Opus 5.5, as above. Both drive the same real Chrome: Provenance Browser
 through its extension, Claude in Chrome through its own. Both have WebFetch and WebSearch off, so the browser is
-the only way to the web. Each run starts at the task's start URL. Odysseys runs are capped at 100 agent turns and
+the only way to the web. Each run starts at the task's start URL. Background tasks are off for both
+(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, Monitor disallowed): in headless `claude -p` a command the agent backgrounds
+before ending its turn can end the run with no answer, which cost both runs of one Provenance Browser task in a
+later, stopped rerun. The runs below predate the switch; background calls came up three times in them (2 pb, 1 cic)
+and each run still ended with an answer. Odysseys runs are capped at 100 agent turns and
 45 minutes (its paper uses a 100-step budget); Online-Mind2Web at 60 turns and 15 minutes. Pass rates come with
 95% Wilson intervals. The paired difference is per task (pb minus cic pass rate), with a task-level bootstrap CI
 and a sign test over tasks where the two differ.
 
 | benchmark | Provenance Browser | Claude in Chrome | paired difference (pb − cic) |
 |---|---|---|---|
-| Online-Mind2Web, 29 tasks × 2 runs | **55/58 = 95%** (86–98%) · 367k tokens · 10.8 calls · 79 s · $0.31 | **52/58 = 90%** (79–95%) · 532k · 20.3 calls · 62 s · $0.52 | +5.2 pts (−3.4 to +17.2), 2 tasks better vs 1 worse, p = 1.0 |
+| Online-Mind2Web, 29 tasks × 2 runs | **54/58 = 93%** (84–97%) · 367k tokens · 10.8 calls · 79 s · $0.31 | **52/58 = 90%** (79–95%) · 532k · 20.3 calls · 62 s · $0.52 | +3.4 pts (−5.2 to +15.5), 2 tasks better vs 2 worse, p = 1.0 |
 | Odysseys, 30 tasks, 41 runs each | **28/41 = 68%** (53–80%) · rubric 0.87 · 2.95M tokens · 50.9 calls · 382 s · $1.45 | **27/41 = 66%** (51–78%) · rubric 0.81 · 3.20M · 55.3 calls · 325 s · $1.75 | −3.3 pts (−20 to +13), 4 tasks better vs 5 worse, p = 1.0 |
 
 **Result: no measurable difference in success.** On both benchmarks the two tools land within a few points of
-each other, and every interval comfortably includes zero. Online-Mind2Web is within three runs (55 vs 52 of 58),
+each other, and every interval comfortably includes zero. Online-Mind2Web is within two runs (54 vs 52 of 58),
 Odysseys leans slightly toward Claude in Chrome. Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
 for Opus 4.6, but our subset is read-only and judged by a different model, so the numbers aren't comparable.
 
@@ -176,9 +182,6 @@ Where the misses came from:
   that hits the budget has no final answer and fails every rubric item.
 - **A removed task.** Online-Mind2Web m-8ae51035 (shared student rooms in Melbourne on student.com) is out of the
   pool for both tools: the site dropped Australia, so it can't be solved as written. Its runs stay in the log.
-- **Manual verdicts.** One Provenance Browser run of h-f2be37a9 is counted as a pass by hand:
-  it listed the correct May 2027 events, and the judge failed it only because the site's date filter wasn't shown
-  applied. Overridden rows keep the judge's verdict as `judge_ok` and the reason in `manual`.
 - **Everything else.** Partial deliverables the rubric doesn't accept: a candidate list the final answer never
   showed, a product page never opened, a video never played. Bot walls and 403s (sierra.com) hit both tools alike.
 
@@ -186,10 +189,10 @@ Where the misses came from:
 
 | om2w | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 58 | 55/58 = 95% | 86%-98% | 0.95 | 367,140 | 10.8 | 79 |
+| pb all | 58 | 54/58 = 93% | 84%-97% | 0.93 | 367,140 | 10.8 | 79 |
 | pb easy | 16 | 16/16 = 100% | 81%-100% | 1.00 | 199,554 | 6.2 | 41 |
 | pb medium | 26 | 23/26 = 88% | 71%-96% | 0.88 | 387,748 | 11.3 | 104 |
-| pb hard | 16 | 16/16 = 100% | 81%-100% | 1.00 | 501,238 | 14.5 | 77 |
+| pb hard | 16 | 15/16 = 94% | 72%-99% | 0.94 | 501,238 | 14.5 | 77 |
 | cic all | 58 | 52/58 = 90% | 79%-95% | 0.90 | 531,702 | 20.3 | 62 |
 | cic easy | 16 | 12/16 = 75% | 51%-90% | 0.75 | 456,036 | 16.7 | 50 |
 | cic medium | 26 | 24/26 = 92% | 76%-98% | 0.92 | 505,734 | 20.5 | 56 |
@@ -248,11 +251,10 @@ Online-Mind2Web:
 | h-d02d2368 | 2/2 | 2/2 |
 | h-d4fb78b7 | 2/2 | 2/2 |
 | h-f158345f | 2/2 | 2/2 |
-| h-f2be37a9 | 2/2 ‡ | 2/2 |
+| h-f2be37a9 | 1/2 | 2/2 |
 | h-f707d765 | 2/2 | 2/2 |
 
 m-8ae51035 is removed (student.com dropped Australia, so the task has no answer on the live site).
-‡ One run passed by hand (correct events, filter not shown applied).
 
 Odysseys:
 

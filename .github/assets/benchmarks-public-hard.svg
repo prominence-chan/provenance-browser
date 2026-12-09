@@ -15,11 +15,11 @@
 <text x="28" y="160" font-size="14" font-weight="600" fill="#1d2330">Online-Mind2Web</text>
 <text x="28" y="179" font-size="12" fill="#6b7280">29 tasks × 2 runs</text>
 <line x1="326" y1="136" x2="326" y2="184" stroke="#d5d9e0" stroke-dasharray="2 3"/>
-<rect x="186" y="140" width="132.8" height="18" rx="4" fill="#f07a1a"/>
-<line x1="306.2" y1="149.0" x2="323.5" y2="149.0" stroke="#1d2330" stroke-width="1.4"/>
-<line x1="306.2" y1="144.0" x2="306.2" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
-<line x1="323.5" y1="144.0" x2="323.5" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
-<text x="336.0" y="153.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">95%</tspan><tspan fill="#6b7280"> 55/58</tspan><tspan fill="#6b7280" font-size="11"> (86%–98%)</tspan></text>
+<rect x="186" y="140" width="130.3" height="18" rx="4" fill="#f07a1a"/>
+<line x1="303.0" y1="149.0" x2="322.2" y2="149.0" stroke="#1d2330" stroke-width="1.4"/>
+<line x1="303.0" y1="144.0" x2="303.0" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
+<line x1="322.2" y1="144.0" x2="322.2" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
+<text x="336.0" y="153.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">93%</tspan><tspan fill="#6b7280"> 54/58</tspan><tspan fill="#6b7280" font-size="11"> (84%–97%)</tspan></text>
 <rect x="494" y="140" width="45.6" height="18" rx="4" fill="#f07a1a"/>
 <text x="547.6" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">367k</text>
 <rect x="630" y="140" width="31.4" height="18" rx="4" fill="#f07a1a"/>
@@ -37,7 +37,7 @@
 <text x="690.0" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">$0.52</text>
 <rect x="750" y="162" width="48.7" height="18" rx="4" fill="#8a94a6"/>
 <text x="806.7" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">62 s</text>
-<text x="186" y="198" font-size="11.5" fill="#6b7280">paired difference (pb − cic): <tspan font-weight="600" fill="#1d2330">+5.2 pts</tspan> (95% CI −3.4 to +17.2) · 2 tasks better, 1 worse · sign test p = 1.00</text>
+<text x="186" y="198" font-size="11.5" fill="#6b7280">paired difference (pb − cic): <tspan font-weight="600" fill="#1d2330">+3.4 pts</tspan> (95% CI −5.2 to +15.5) · 2 tasks better, 2 worse · sign test p = 1.00</text>
 <line x1="28" y1="226" x2="872" y2="226" stroke="#eef0f3"/>
 <text x="28" y="258" font-size="14" font-weight="600" fill="#1d2330">Odysseys</text>
 <text x="28" y="277" font-size="12" fill="#6b7280">30 tasks, 41 runs</text>
