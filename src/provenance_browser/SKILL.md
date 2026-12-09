@@ -17,12 +17,12 @@ provenance-browser text --grep "price|total"     # matching lines only
 provenance-browser batch "open en.wikipedia.org" "type 'find=search box' 'Ada Lovelace' --submit" "text --grep born"
 ```
 
-Chain known steps with `batch` (stops on error, prints final diff). A few independent calls can go out together in one turn (several tool calls in one message): reads of different pages, or work in different tabs with `--tab N` (`open URL --new-tab` gives each its own tab). They run side by side; calls on the same tab take turns. That is for a handful of pages, not for crawling a whole site: narrow it down with the site's search, filters or sorting first. Run scripts and loops in the foreground and wait for their output; never background one and end your turn on it.
+Chain known steps with `batch` (stops on error, prints final diff). Independent calls (other pages, or tabs via `--tab N` / `open URL --new-tab`) can go out together in one turn: for a few pages, not a whole-site crawl. Run scripts in the foreground; never end your turn on a background job.
 Other commands: `find "<words>"`, `select <t> <opt>` (native/custom dropdowns and autocomplete fields: opens or types, clicks the option), `check|uncheck <t>` (idempotent), `press <key> [t]`, `hover`, `drag <from> <to>` (prints the new list order), `scroll [down|up|top|bottom|N%|t] [--until "text"]` (pages or scrollable lists), `wait <ms|text=...>`, `snapshot [--all|--diff]`, `screenshot [--region x0,y0,x1,y1] [--marks]`, `view shot#N`, `eval "<js>"`, `back`, `reload`, `tabs`, `tab <id>`, `close`, `console --errors`, `network --failed`, `cookies [domain]` (own browser; HttpOnly too), `download <ref|url>`, `status`. Full reference: `provenance-browser help all`.
 
 ## Tabs
 
-Each agent session has its own tabs: `open` reuses your current tab or opens a new one, never another session's or the user's (`tabs` marks those; `--tab N` uses one explicitly). `close --all` closes only the tabs you opened. In the user's Chrome your tabs stay in the background; if a page stays blank or media must play, `tab N --show`.
+Each session has its own tabs (`tabs` marks others' and the user's; `--tab N` picks one; `close --all` closes only yours). In the user's Chrome yours stay in the background; if a page stays blank or media must play, `tab N --show`.
 
 ## Targets & Vision
 
