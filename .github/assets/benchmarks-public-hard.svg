@@ -13,31 +13,31 @@
 <text x="750" y="120" font-size="11.5" font-weight="600" fill="#6b7280" letter-spacing=".04em">TIME PER RUN</text>
 <line x1="28" y1="128" x2="872" y2="128" stroke="#eef0f3"/>
 <text x="28" y="160" font-size="14" font-weight="600" fill="#1d2330">Online-Mind2Web</text>
-<text x="28" y="179" font-size="12" fill="#6b7280">29 tasks × 2 runs</text>
+<text x="28" y="179" font-size="12" fill="#6b7280">28 tasks × 2 runs</text>
 <line x1="326" y1="136" x2="326" y2="184" stroke="#d5d9e0" stroke-dasharray="2 3"/>
-<rect x="186" y="140" width="127.9" height="18" rx="4" fill="#f07a1a"/>
-<line x1="299.9" y1="149.0" x2="320.8" y2="149.0" stroke="#1d2330" stroke-width="1.4"/>
-<line x1="299.9" y1="144.0" x2="299.9" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
-<line x1="320.8" y1="144.0" x2="320.8" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
-<text x="336.0" y="153.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">91%</tspan><tspan fill="#6b7280"> 53/58</tspan><tspan fill="#6b7280" font-size="11"> (81%–96%)</tspan></text>
-<rect x="494" y="140" width="40.6" height="18" rx="4" fill="#f07a1a"/>
-<text x="542.6" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">327k</text>
-<rect x="630" y="140" width="29.7" height="18" rx="4" fill="#f07a1a"/>
-<text x="667.7" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">$0.30</text>
-<rect x="750" y="140" width="61.1" height="18" rx="4" fill="#f07a1a"/>
-<text x="819.1" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">61 s</text>
-<rect x="186" y="162" width="120.7" height="18" rx="4" fill="#8a94a6"/>
-<line x1="291.1" y1="171.0" x2="316.0" y2="171.0" stroke="#1d2330" stroke-width="1.4"/>
-<line x1="291.1" y1="166.0" x2="291.1" y2="176.0" stroke="#1d2330" stroke-width="1.4"/>
-<line x1="316.0" y1="166.0" x2="316.0" y2="176.0" stroke="#1d2330" stroke-width="1.4"/>
-<text x="336.0" y="175.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">86%</tspan><tspan fill="#6b7280"> 50/58</tspan><tspan fill="#6b7280" font-size="11"> (75%–93%)</tspan></text>
+<rect x="186" y="140" width="130.0" height="18" rx="4" fill="#f07a1a"/>
+<line x1="302.2" y1="149.0" x2="322.1" y2="149.0" stroke="#1d2330" stroke-width="1.4"/>
+<line x1="302.2" y1="144.0" x2="302.2" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
+<line x1="322.1" y1="144.0" x2="322.1" y2="154.0" stroke="#1d2330" stroke-width="1.4"/>
+<text x="336.0" y="153.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">93%</tspan><tspan fill="#6b7280"> 52/56</tspan><tspan fill="#6b7280" font-size="11"> (83%–97%)</tspan></text>
+<rect x="494" y="140" width="41.5" height="18" rx="4" fill="#f07a1a"/>
+<text x="543.5" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">334k</text>
+<rect x="630" y="140" width="30.4" height="18" rx="4" fill="#f07a1a"/>
+<text x="668.4" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">$0.30</text>
+<rect x="750" y="140" width="47.4" height="18" rx="4" fill="#f07a1a"/>
+<text x="805.4" y="153.5" font-size="12.5" font-weight="600" fill="#1d2330">47 s</text>
+<rect x="186" y="162" width="120.0" height="18" rx="4" fill="#8a94a6"/>
+<line x1="290.0" y1="171.0" x2="315.6" y2="171.0" stroke="#1d2330" stroke-width="1.4"/>
+<line x1="290.0" y1="166.0" x2="290.0" y2="176.0" stroke="#1d2330" stroke-width="1.4"/>
+<line x1="315.6" y1="166.0" x2="315.6" y2="176.0" stroke="#1d2330" stroke-width="1.4"/>
+<text x="336.0" y="175.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">86%</tspan><tspan fill="#6b7280"> 48/56</tspan><tspan fill="#6b7280" font-size="11"> (74%–93%)</tspan></text>
 <rect x="494" y="162" width="66.0" height="18" rx="4" fill="#8a94a6"/>
-<text x="568.0" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">532k</text>
+<text x="568.0" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">530k</text>
 <rect x="630" y="162" width="52.0" height="18" rx="4" fill="#8a94a6"/>
 <text x="690.0" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">$0.52</text>
 <rect x="750" y="162" width="62.0" height="18" rx="4" fill="#8a94a6"/>
-<text x="820.0" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">62 s</text>
-<text x="186" y="198" font-size="11.5" fill="#6b7280">paired difference (pb − cic): <tspan font-weight="600" fill="#1d2330">+5.2 pts</tspan> (95% CI −8.6 to +20.7) · 4 tasks better, 3 worse · sign test p = 1.00</text>
+<text x="820.0" y="175.5" font-size="12.5" font-weight="600" fill="#1d2330">61 s</text>
+<text x="186" y="198" font-size="11.5" fill="#6b7280">paired difference (pb − cic): <tspan font-weight="600" fill="#1d2330">+7.1 pts</tspan> (95% CI −7.1 to +21.4) · 4 tasks better, 2 worse · sign test p = 0.69</text>
 <line x1="28" y1="226" x2="872" y2="226" stroke="#eef0f3"/>
 <text x="28" y="258" font-size="14" font-weight="600" fill="#1d2330">Odysseys</text>
 <text x="28" y="277" font-size="12" fill="#6b7280">29 tasks, 35 runs</text>
@@ -48,23 +48,23 @@
 <line x1="271.4" y1="242.0" x2="271.4" y2="252.0" stroke="#1d2330" stroke-width="1.4"/>
 <line x1="309.1" y1="242.0" x2="309.1" y2="252.0" stroke="#1d2330" stroke-width="1.4"/>
 <text x="336.0" y="251.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">77%</tspan><tspan fill="#6b7280"> 27/35</tspan><tspan fill="#6b7280" font-size="11"> (61%–88%)</tspan></text>
-<rect x="494" y="238" width="57.2" height="18" rx="4" fill="#f07a1a"/>
-<text x="559.2" y="251.5" font-size="12.5" font-weight="600" fill="#1d2330">3.02M</text>
-<rect x="630" y="238" width="41.5" height="18" rx="4" fill="#f07a1a"/>
-<text x="679.5" y="251.5" font-size="12.5" font-weight="600" fill="#1d2330">$1.50</text>
-<rect x="750" y="238" width="50.6" height="18" rx="4" fill="#f07a1a"/>
-<text x="808.6" y="251.5" font-size="12.5" font-weight="600" fill="#1d2330">287 s</text>
+<rect x="494" y="238" width="54.0" height="18" rx="4" fill="#f07a1a"/>
+<text x="556.0" y="251.5" font-size="12.5" font-weight="600" fill="#1d2330">2.45M</text>
+<rect x="630" y="238" width="40.0" height="18" rx="4" fill="#f07a1a"/>
+<text x="678.0" y="251.5" font-size="12.5" font-weight="600" fill="#1d2330">$1.30</text>
+<rect x="750" y="238" width="58.7" height="18" rx="4" fill="#f07a1a"/>
+<text x="816.7" y="251.5" font-size="12.5" font-weight="600" fill="#1d2330">249 s</text>
 <rect x="186" y="260" width="96.0" height="18" rx="4" fill="#8a94a6"/>
 <line x1="258.8" y1="269.0" x2="300.0" y2="269.0" stroke="#1d2330" stroke-width="1.4"/>
 <line x1="258.8" y1="264.0" x2="258.8" y2="274.0" stroke="#1d2330" stroke-width="1.4"/>
 <line x1="300.0" y1="264.0" x2="300.0" y2="274.0" stroke="#1d2330" stroke-width="1.4"/>
 <text x="336.0" y="273.5" font-size="12.5" fill="#1d2330"><tspan font-weight="600">69%</tspan><tspan fill="#6b7280"> 24/35</tspan><tspan fill="#6b7280" font-size="11"> (52%–81%)</tspan></text>
 <rect x="494" y="260" width="66.0" height="18" rx="4" fill="#8a94a6"/>
-<text x="568.0" y="273.5" font-size="12.5" font-weight="600" fill="#1d2330">3.49M</text>
+<text x="568.0" y="273.5" font-size="12.5" font-weight="600" fill="#1d2330">3.00M</text>
 <rect x="630" y="260" width="52.0" height="18" rx="4" fill="#8a94a6"/>
-<text x="690.0" y="273.5" font-size="12.5" font-weight="600" fill="#1d2330">$1.88</text>
+<text x="690.0" y="273.5" font-size="12.5" font-weight="600" fill="#1d2330">$1.69</text>
 <rect x="750" y="260" width="62.0" height="18" rx="4" fill="#8a94a6"/>
-<text x="820.0" y="273.5" font-size="12.5" font-weight="600" fill="#1d2330">352 s</text>
+<text x="820.0" y="273.5" font-size="12.5" font-weight="600" fill="#1d2330">263 s</text>
 <text x="186" y="296" font-size="11.5" fill="#6b7280">paired difference (pb − cic): <tspan font-weight="600" fill="#1d2330">+1.7 pts</tspan> (95% CI −17.2 to +20.7) · 5 tasks better, 4 worse · sign test p = 1.00</text>
 <line x1="28" y1="324" x2="872" y2="324" stroke="#eef0f3"/>
 <text x="28" y="348" font-size="11.5" fill="#6b7280">Odysseys pass = every rubric item passes (the paper’s “perfect”). Judged with each benchmark’s own prompt on Claude Sonnet 5.5, majority of 3.</text>

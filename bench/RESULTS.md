@@ -160,12 +160,12 @@ and a sign test over tasks where the two differ.
 
 | benchmark | Provenance Browser | Claude in Chrome | paired difference (pb − cic) |
 |---|---|---|---|
-| Online-Mind2Web, 29 tasks × 2 runs | **53/58 = 91%** (81–96%) · 327k tokens · 10.4 calls · 61 s · $0.30 | **50/58 = 86%** (75–93%) · 532k · 20.3 calls · 62 s · $0.52 | +5.2 pts (−8.6 to +20.7), 4 tasks better vs 3 worse, p = 1.0 |
-| Odysseys, 29 tasks, 35 runs each | **27/35 = 77%** (61–88%) · rubric 0.86 · 3.02M tokens · 49.0 calls · 287 s · $1.50 | **24/35 = 69%** (52–81%) · rubric 0.81 · 3.49M · 57.2 calls · 352 s · $1.88 | +1.7 pts (−17.2 to +20.7), 5 tasks better vs 4 worse, p = 1.0 |
+| Online-Mind2Web, 28 tasks × 2 runs | **52/56 = 93%** (83–97%) · 334k tokens · 10.0 calls · 47 s · $0.30 | **48/56 = 86%** (74–93%) · 530k · 20.3 calls · 61 s · $0.52 | +7.1 pts (−7.1 to +21.4), 4 tasks better vs 2 worse, p = 0.69 |
+| Odysseys, 29 tasks, 35 runs each | **27/35 = 77%** (61–88%) · rubric 0.86 · 2.45M tokens · 42.4 calls · 249 s · $1.30 | **24/35 = 69%** (52–81%) · rubric 0.81 · 3.00M · 53.3 calls · 263 s · $1.69 | +1.7 pts (−17.2 to +20.7), 5 tasks better vs 4 worse, p = 1.0 |
 
 **Result: no measurable difference in success.** On both benchmarks the two tools land within a few runs of
-each other, and every interval includes zero. Online-Mind2Web is 53 vs 50 of 58; Odysseys is 27 vs 24 of 35
-(hard 11 vs 12 of 16, easy 12 vs 7 of 12; `e-f979f723` excluded for both tools because Walgreens no longer lists Pokémon cards online, and 4 ph4 runs overridden on manual review). Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
+each other, and every interval includes zero. Online-Mind2Web is 52 vs 48 of 56 (`h-b7a9a6b5` Uniqlo 403 excluded); Odysseys is 27 vs 24 of 35
+(hard 11 vs 12 of 16, easy 12 vs 7 of 12; `e-f979f723` excluded for both tools because Walgreens no longer lists Pokémon cards online, and 4 ph4 runs overridden on manual review). Token, cost, call and time averages exclude timed-out and turn-capped runs on both sides (they still count in pass rate). Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
 for Opus 4.6, but our subset is read-only and judged by a different model, so the numbers aren't comparable.
 
 What does differ is cost:
@@ -223,25 +223,25 @@ majority of three (ph1 re-judged from transcripts). Odysseys is compared on the 
 
 | om2w | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 58 | 53/58 = 91% | 81%-96% | 0.91 | 327,299 | 10.4 | 61 |
+| pb all | 56 | 52/56 = 93% | 83%-97% | 0.93 | 333,701 | 10.0 | 47 |
 | pb easy | 16 | 16/16 = 100% | 81%-100% | 1.00 | 170,897 | 5.3 | 23 |
 | pb medium | 26 | 23/26 = 88% | 71%-96% | 0.88 | 345,247 | 10.5 | 51 |
-| pb hard | 16 | 14/16 = 88% | 64%-97% | 0.88 | 454,534 | 15.3 | 116 |
-| cic all | 58 | 50/58 = 86% | 75%-93% | 0.86 | 531,702 | 20.3 | 62 |
+| pb hard | 14 | 13/14 = 93% | 69%-99% | 0.93 | 510,981 | 14.9 | 68 |
+| cic all | 56 | 48/56 = 86% | 74%-93% | 0.86 | 530,184 | 20.3 | 61 |
 | cic easy | 16 | 12/16 = 75% | 51%-90% | 0.75 | 456,036 | 16.7 | 50 |
 | cic medium | 26 | 24/26 = 92% | 76%-98% | 0.92 | 505,734 | 20.5 | 56 |
-| cic hard | 16 | 14/16 = 88% | 64%-97% | 0.88 | 649,567 | 23.6 | 83 |
+| cic hard | 14 | 12/14 = 86% | 60%-96% | 0.86 | 660,333 | 24.1 | 82 |
 
 | odysseys | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 35 | 27/35 = 77% | 61%-88% | 0.86 | 3,023,366 | 49.0 | 287 |
+| pb all | 35 | 27/35 = 77% | 61%-88% | 0.86 | 2,451,855 | 42.4 | 249 |
 | pb easy | 12 | 12/12 = 100% | 76%-100% | 1.00 | 1,288,772 | 28.6 | 156 |
 | pb medium | 7 | 4/7 = 57% | 25%-84% | 0.82 | 2,081,980 | 38.7 | 165 |
-| pb hard | 16 | 11/16 = 69% | 44%-86% | 0.78 | 4,736,166 | 68.8 | 438 |
-| cic all | 35 | 24/35 = 69% | 52%-81% | 0.81 | 3,489,194 | 57.2 | 352 |
+| pb hard | 16 | 11/16 = 69% | 44%-86% | 0.78 | 3,830,698 | 58.2 | 391 |
+| cic all | 35 | 24/35 = 69% | 52%-81% | 0.81 | 2,998,588 | 53.3 | 263 |
 | cic easy | 12 | 7/12 = 58% | 32%-81% | 0.73 | 1,236,595 | 37.2 | 139 |
 | cic medium | 7 | 5/7 = 71% | 36%-92% | 0.88 | 1,983,703 | 47.0 | 167 |
-| cic hard | 16 | 12/16 = 75% | 51%-90% | 0.84 | 5,837,296 | 76.7 | 592 |
+| cic hard | 16 | 12/16 = 75% | 51%-90% | 0.84 | 5,171,519 | 71.5 | 430 |
 
 Provenance Browser's runs are tagged `ph4` (this build), Claude in Chrome's `ph1` (not rerun). Online-Mind2Web: 2
 runs of every task per tool (m-8ae51035 is left out, see above). One Provenance Browser run (IMDb h-d02d2368) hit

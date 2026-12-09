@@ -30,9 +30,10 @@ def stats(suite):
     for c in ("pb", "cic"):
         rs = [r for r in recs if r["config"] == c]
         n, k = len(rs), sum(r["ok"] for r in rs)
-        t = [r["secs"] for r in rs if r["secs"] <= SLEPT]
-        out[c] = dict(k=k, n=n, ci=wilson(k, n), tokens=sum(r["tokens"] for r in rs) / n,
-                      cost=sum(r.get("cost", 0) for r in rs) / n, secs=sum(t) / len(t))
+        cr = ph.cost_runs(suite, rs)
+        cn = max(len(cr), 1)
+        out[c] = dict(k=k, n=n, ci=wilson(k, n), tokens=sum(r["tokens"] for r in cr) / cn,
+                      cost=sum(r.get("cost", 0) for r in cr) / cn, secs=sum(r["secs"] for r in cr) / cn)
     tasks = {r["task"] for r in recs}
     runs = {t: sum(r["task"] == t and r["config"] == "pb" for r in recs) for t in tasks}
     _, mean, lo, hi, wins, losses, p = ph.paired(recs)

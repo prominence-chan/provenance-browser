@@ -402,9 +402,18 @@ def make_suite(name, judge):
 LIMITS = {"om2w": {"TIMEOUT": 900, "MAX_TURNS": 60}, "odysseys": {"TIMEOUT": 2700, "MAX_TURNS": 100}}
 
 
-def secs(rs):
-    """Mean wall time; runs whose clock includes a system sleep (secs > TIMEOUT + 10 min) are left out."""
-    ok = [r["secs"] for r in rs if r["secs"] <= 2700 + 600]
+def cost_runs(suite, rs):
+    """Runs included in token / cost / tool-call / wall-time averages: leaves out timeouts, system sleeps, and runs
+    that hit the turn cap (they still count in pass rate, but their truncated/runaway resource counts skew averages)."""
+    mt = LIMITS[suite]["MAX_TURNS"]
+    slept = LIMITS[suite]["TIMEOUT"] + 600
+    return [r for r in rs if not r.get("timed_out") and r["secs"] <= slept
+            and not (r.get("tool_calls", 0) >= mt and (not r.get("ok") or r.get("ok_judge") is False))]
+
+
+def secs(rs, suite="odysseys"):
+    """Mean wall time over completed (non-timeout, non-slept, non-turn-capped) runs."""
+    ok = [r["secs"] for r in cost_runs(suite, rs)]
     return f"{sum(ok) / len(ok):.0f}" if ok else "-"
 
 
@@ -412,7 +421,8 @@ def secs(rs):
 EXCLUDED = {
     # student.com dropped Australia (it now lists only the US and Canada), so "shared student rooms in Melbourne"
     # has no answer on the live site and the task can't be solved as written.
-    "om2w": {"m-8ae51035"},
+    # uniqlo.com (h-b7a9a6b5) hits Akamai 403 Access Denied / bot check.
+    "om2w": {"m-8ae51035", "h-b7a9a6b5"},
     # Walgreens no longer lists Pokemon trading cards online (only plushes / in-store-only items without online price),
     # so R3 can't be satisfied as written (both pb and cic failed R3 on both reps).
     "odysseys": {"e-f979f723"},
@@ -485,9 +495,13 @@ def report(suite, tags=PUBLISHED_TAGS):
                 continue
             n, k = len(rs), sum(r["ok"] for r in rs)
             lo, hi = wilson(k, n)
+            cr = cost_runs(suite, rs)
+            cn = len(cr)
+            tok_s = f"{sum(r['tokens'] for r in cr) / cn:,.0f}" if cn else "-"
+            call_s = f"{sum(r['tool_calls'] for r in cr) / cn:.1f}" if cn else "-"
             print(f"| {c} {level} | {n} | {k}/{n} = {k / n:.0%} | {lo:.0%}-{hi:.0%} | "
-                  f"{sum(r.get('score', 0) for r in rs) / n:.2f} | {sum(r['tokens'] for r in rs) / n:,.0f} | "
-                  f"{sum(r['tool_calls'] for r in rs) / n:.1f} | {secs(rs)} |")
+                  f"{sum(r.get('score', 0) for r in rs) / n:.2f} | {tok_s} | "
+                  f"{call_s} | {secs(rs, suite)} |")
     if len(cfgs) == 2 and any(r["config"] == "pb" for r in recs) and {r["task"] for r in recs if r["config"] == "pb"} & {
             r["task"] for r in recs if r["config"] == "cic"}:  # paired by task: pass-rate difference with a task-level bootstrap CI, and a sign test
         d, mean, lo, hi, wins, losses, p = paired(recs)
@@ -495,7 +509,7 @@ def report(suite, tags=PUBLISHED_TAGS):
               f"(bootstrap 95% CI {lo:+.1%} to {hi:+.1%}); tasks pb better {wins}, cic better {losses}, "
               f"sign test p = {p:.2f}")
         print("cost per run: " + ", ".join(
-            f"{c} ${sum(r.get('cost', 0) for r in recs if r['config'] == c) / sum(r['config'] == c for r in recs):.2f}"
+            f"{c} ${sum(r.get('cost', 0) for r in cost_runs(suite, [r for r in recs if r['config'] == c])) / max(len(cost_runs(suite, [r for r in recs if r['config'] == c])), 1):.2f}"
             for c in cfgs))
     print()
     print("| task | " + " | ".join(f"{c} pass" for c in cfgs) + (" | " + " | ".join(f"{c} score" for c in cfgs)
