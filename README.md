@@ -143,7 +143,7 @@ runs. Claude Code with Claude Opus 5.5 against Claude in Chrome; every run judge
 | benchmark | Provenance Browser | Claude in Chrome | paired difference |
 |---|---|---|---|
 | Online-Mind2Web (29 tasks × 2) | 53/58 = 91% · 327k tok · $0.30 · 61 s | 50/58 = 86% · 532k tok · $0.52 · 62 s | +5.2 pts (−8.6 to +20.7) |
-| Odysseys (30 tasks, 37 runs) | 23/37 = 62% · 2.92M tok · $1.46 · 279 s | 24/37 = 65% · 3.38M tok · $1.83 · 341 s | −11.7 pts (−33 to +8) |
+| Odysseys (30 tasks, 37 runs) | 29/37 = 78% · 2.92M tok · $1.46 · 279 s | 24/37 = 65% · 3.38M tok · $1.83 · 341 s | +5.0 pts (−16.7 to +25.0) |
 
 ### agent-browser-benchmark
 

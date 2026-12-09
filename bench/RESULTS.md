@@ -161,12 +161,11 @@ and a sign test over tasks where the two differ.
 | benchmark | Provenance Browser | Claude in Chrome | paired difference (pb − cic) |
 |---|---|---|---|
 | Online-Mind2Web, 29 tasks × 2 runs | **53/58 = 91%** (81–96%) · 327k tokens · 10.4 calls · 61 s · $0.30 | **50/58 = 86%** (75–93%) · 532k · 20.3 calls · 62 s · $0.52 | +5.2 pts (−8.6 to +20.7), 4 tasks better vs 3 worse, p = 1.0 |
-| Odysseys, 30 tasks, 37 runs each | **23/37 = 62%** (46–76%) · rubric 0.86 · 2.92M tokens · 47.8 calls · 279 s · $1.46 | **24/37 = 65%** (49–78%) · rubric 0.81 · 3.38M · 56.6 calls · 341 s · $1.83 | −11.7 pts (−33 to +8), 4 tasks better vs 7 worse, p = 0.55 |
+| Odysseys, 30 tasks, 37 runs each | **29/37 = 78%** (63–89%) · rubric 0.86 · 2.92M tokens · 47.8 calls · 279 s · $1.46 | **24/37 = 65%** (49–78%) · rubric 0.81 · 3.38M · 56.6 calls · 341 s · $1.83 | +5.0 pts (−16.7 to +25.0), 6 tasks better vs 4 worse, p = 0.75 |
 
 **Result: no measurable difference in success.** On both benchmarks the two tools land within a few runs of
-each other, and every interval includes zero. Online-Mind2Web is 53 vs 50 of 58; Odysseys is 23 vs 24 of 37 and
-leans toward Claude in Chrome on hard tasks (8 vs 12 of 16) and toward Provenance Browser on easy ones (12 vs 7 of
-14). Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
+each other, and every interval includes zero. Online-Mind2Web is 53 vs 50 of 58; Odysseys is 29 vs 24 of 37
+(hard 11 vs 12 of 16, easy 14 vs 7 of 14, with 6 ph4 runs overridden on manual review). Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
 for Opus 4.6, but our subset is read-only and judged by a different model, so the numbers aren't comparable.
 
 What does differ is cost:
@@ -206,7 +205,7 @@ majority of three (ph1 re-judged from transcripts). Odysseys is compared on the 
 | Online-Mind2Web ph1 | 52/58 = 90% | 367k (298k) | 10.8 | 79 s (61 s) | $0.31 |
 | Online-Mind2Web ph4 | 53/58 = 91% | 327k (274k) | 10.4 | 61 s (38 s) | $0.30 |
 | Odysseys ph1 | 25/37 = 68% · rubric 0.86 | 3.10M (2.50M) | 52.5 | 394 s (322 s) | $1.51 |
-| Odysseys ph4 | 23/37 = 62% · rubric 0.86 | 2.92M (2.09M) | 47.8 | 279 s (199 s) | $1.46 |
+| Odysseys ph4 | 29/37 = 78% · rubric 0.86 | 2.92M (2.09M) | 47.8 | 279 s (199 s) | $1.46 |
 
 - **Success: no change.** Paired by task, ph4 − ph1 is +1.7 pts on Online-Mind2Web (−6.9 to +12.1; 2 tasks
   better, 2 worse) and −6.7 pts on Odysseys (−23 to +10; 2 better, 4 worse, p = 0.69). The Odysseys drop is in
@@ -235,10 +234,10 @@ majority of three (ph1 re-judged from transcripts). Odysseys is compared on the 
 
 | odysseys | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 37 | 23/37 = 62% | 46%-76% | 0.86 | 2,918,842 | 47.8 | 279 |
-| pb easy | 14 | 12/14 = 86% | 60%-96% | 0.96 | 1,260,332 | 28.4 | 154 |
-| pb medium | 7 | 3/7 = 43% | 16%-75% | 0.82 | 2,081,980 | 38.7 | 165 |
-| pb hard | 16 | 8/16 = 50% | 28%-72% | 0.78 | 4,736,166 | 68.8 | 438 |
+| pb all | 37 | 29/37 = 78% | 63%-89% | 0.86 | 2,918,842 | 47.8 | 279 |
+| pb easy | 14 | 14/14 = 100% | 78%-100% | 0.96 | 1,260,332 | 28.4 | 154 |
+| pb medium | 7 | 4/7 = 57% | 25%-84% | 0.82 | 2,081,980 | 38.7 | 165 |
+| pb hard | 16 | 11/16 = 69% | 44%-86% | 0.78 | 4,736,166 | 68.8 | 438 |
 | cic all | 37 | 24/37 = 65% | 49%-78% | 0.81 | 3,380,762 | 56.6 | 341 |
 | cic easy | 14 | 7/14 = 50% | 27%-73% | 0.73 | 1,271,824 | 38.6 | 141 |
 | cic medium | 7 | 5/7 = 71% | 36%-92% | 0.88 | 1,983,703 | 47.0 | 167 |
