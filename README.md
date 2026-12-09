@@ -135,7 +135,7 @@ Two public live-web benchmarks where frontier agents still fail, run read-only i
 benchmark's own judge (on Claude Sonnet 5.5). [Online-Mind2Web](https://github.com/OSU-NLP-Group/Online-Mind2Web)
 (arXiv 2504.01382): 300 tasks on 136 live sites, judged by WebJudge; a seeded 29-task subset stratified by its
 difficulty levels, 2 runs each. [Odysseys](https://github.com/ljang0/Odysseys) (arXiv 2604.24964): 200 long-horizon
-tasks from real browsing sessions, scored by rubric; pass = every rubric item passes; a seeded 30-task subset, 37
+tasks from real browsing sessions, scored by rubric; pass = every rubric item passes; a seeded 29-task subset, 35
 runs. Claude Code with Claude Opus 5.5 against Claude in Chrome; every run judged by a majority of 3.
 
 <p align="center"><img src="https://raw.githubusercontent.com/yufanwang07/provenance-browser/main/.github/assets/benchmarks-public-hard.svg" alt="Online-Mind2Web and Odysseys, Provenance Browser vs Claude in Chrome: pass rate with 95% interval, paired difference, tokens, dollars and time per run" width="100%"></p>
@@ -143,7 +143,7 @@ runs. Claude Code with Claude Opus 5.5 against Claude in Chrome; every run judge
 | benchmark | Provenance Browser | Claude in Chrome | paired difference |
 |---|---|---|---|
 | Online-Mind2Web (29 tasks × 2) | 53/58 = 91% · 327k tok · $0.30 · 61 s | 50/58 = 86% · 532k tok · $0.52 · 62 s | +5.2 pts (−8.6 to +20.7) |
-| Odysseys (30 tasks, 37 runs) | 29/37 = 78% · 2.92M tok · $1.46 · 279 s | 24/37 = 65% · 3.38M tok · $1.83 · 341 s | +5.0 pts (−16.7 to +25.0) |
+| Odysseys (29 tasks, 35 runs) | 27/35 = 77% · 3.02M tok · $1.50 · 287 s | 24/35 = 69% · 3.49M tok · $1.88 · 352 s | +1.7 pts (−17.2 to +20.7) |
 
 ### agent-browser-benchmark
 

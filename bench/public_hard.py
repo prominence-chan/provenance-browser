@@ -413,6 +413,9 @@ EXCLUDED = {
     # student.com dropped Australia (it now lists only the US and Canada), so "shared student rooms in Melbourne"
     # has no answer on the live site and the task can't be solved as written.
     "om2w": {"m-8ae51035"},
+    # Walgreens no longer lists Pokemon trading cards online (only plushes / in-store-only items without online price),
+    # so R3 can't be satisfied as written (both pb and cic failed R3 on both reps).
+    "odysseys": {"e-f979f723"},
 }
 
 

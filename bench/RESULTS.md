@@ -161,11 +161,11 @@ and a sign test over tasks where the two differ.
 | benchmark | Provenance Browser | Claude in Chrome | paired difference (pb − cic) |
 |---|---|---|---|
 | Online-Mind2Web, 29 tasks × 2 runs | **53/58 = 91%** (81–96%) · 327k tokens · 10.4 calls · 61 s · $0.30 | **50/58 = 86%** (75–93%) · 532k · 20.3 calls · 62 s · $0.52 | +5.2 pts (−8.6 to +20.7), 4 tasks better vs 3 worse, p = 1.0 |
-| Odysseys, 30 tasks, 37 runs each | **29/37 = 78%** (63–89%) · rubric 0.86 · 2.92M tokens · 47.8 calls · 279 s · $1.46 | **24/37 = 65%** (49–78%) · rubric 0.81 · 3.38M · 56.6 calls · 341 s · $1.83 | +5.0 pts (−16.7 to +25.0), 6 tasks better vs 4 worse, p = 0.75 |
+| Odysseys, 29 tasks, 35 runs each | **27/35 = 77%** (61–88%) · rubric 0.86 · 3.02M tokens · 49.0 calls · 287 s · $1.50 | **24/35 = 69%** (52–81%) · rubric 0.81 · 3.49M · 57.2 calls · 352 s · $1.88 | +1.7 pts (−17.2 to +20.7), 5 tasks better vs 4 worse, p = 1.0 |
 
 **Result: no measurable difference in success.** On both benchmarks the two tools land within a few runs of
-each other, and every interval includes zero. Online-Mind2Web is 53 vs 50 of 58; Odysseys is 29 vs 24 of 37
-(hard 11 vs 12 of 16, easy 14 vs 7 of 14, with 6 ph4 runs overridden on manual review). Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
+each other, and every interval includes zero. Online-Mind2Web is 53 vs 50 of 58; Odysseys is 27 vs 24 of 35
+(hard 11 vs 12 of 16, easy 12 vs 7 of 12; `e-f979f723` excluded for both tools because Walgreens no longer lists Pokémon cards online, and 4 ph4 runs overridden on manual review). Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
 for Opus 4.6, but our subset is read-only and judged by a different model, so the numbers aren't comparable.
 
 What does differ is cost:
@@ -234,12 +234,12 @@ majority of three (ph1 re-judged from transcripts). Odysseys is compared on the 
 
 | odysseys | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 37 | 29/37 = 78% | 63%-89% | 0.86 | 2,918,842 | 47.8 | 279 |
-| pb easy | 14 | 14/14 = 100% | 78%-100% | 0.96 | 1,260,332 | 28.4 | 154 |
+| pb all | 35 | 27/35 = 77% | 61%-88% | 0.86 | 3,023,366 | 49.0 | 287 |
+| pb easy | 12 | 12/12 = 100% | 76%-100% | 1.00 | 1,288,772 | 28.6 | 156 |
 | pb medium | 7 | 4/7 = 57% | 25%-84% | 0.82 | 2,081,980 | 38.7 | 165 |
 | pb hard | 16 | 11/16 = 69% | 44%-86% | 0.78 | 4,736,166 | 68.8 | 438 |
-| cic all | 37 | 24/37 = 65% | 49%-78% | 0.81 | 3,380,762 | 56.6 | 341 |
-| cic easy | 14 | 7/14 = 50% | 27%-73% | 0.73 | 1,271,824 | 38.6 | 141 |
+| cic all | 35 | 24/35 = 69% | 52%-81% | 0.81 | 3,489,194 | 57.2 | 352 |
+| cic easy | 12 | 7/12 = 58% | 32%-81% | 0.73 | 1,236,595 | 37.2 | 139 |
 | cic medium | 7 | 5/7 = 71% | 36%-92% | 0.88 | 1,983,703 | 47.0 | 167 |
 | cic hard | 16 | 12/16 = 75% | 51%-90% | 0.84 | 5,837,296 | 76.7 | 592 |
 
