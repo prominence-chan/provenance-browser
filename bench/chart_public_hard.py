@@ -5,8 +5,9 @@ wall time. Same look as bench/chart.py.
 
   python3 bench/chart_public_hard.py [--png out.png]
 
-Everything is read from bench/results/<suite>_runs.jsonl through bench/public_hard.py balanced() (tag ph1, the same
-runs as `python3 bench/public_hard.py report SUITE ph1`, excluded tasks left out)."""
+Everything is read from bench/results/<suite>_runs.jsonl through bench/public_hard.py balanced() (the published runs:
+Provenance Browser from ph4, Claude in Chrome from ph1; the same runs as `python3 bench/public_hard.py report SUITE`,
+excluded tasks left out)."""
 import os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,7 +25,7 @@ SLEPT = 2700 + 600  # same cut as public_hard.secs(): a clock that ran through a
 def stats(suite):
     import public_hard as ph
     from run import wilson
-    recs, _ = ph.balanced(suite, ("ph1",))
+    recs, _ = ph.balanced(suite)
     out = {}
     for c in ("pb", "cic"):
         rs = [r for r in recs if r["config"] == c]
@@ -118,7 +119,7 @@ def svg(rows):
         y += rh
     o.append(f'<line x1="28" y1="{y}" x2="{W - 28}" y2="{y}" stroke="{RULE}"/>')
     notes = ("Odysseys pass = every rubric item passes (the paper’s “perfect”). Judged with each benchmark’s own "
-             "prompt on Claude Sonnet 5.5.",
+             "prompt on Claude Sonnet 5.5, majority of 3.",
              "Tokens, $ and time bars are scaled within each benchmark." + (
                  " Both paired intervals include zero: no measurable difference in success."
                  if all(s["diff"][1] <= 0 <= s["diff"][2] for _, s in rows) else ""))

@@ -416,13 +416,27 @@ EXCLUDED = {
 }
 
 
-def balanced(suite, tags=("ph1",)):
+# The published runs: Provenance Browser from ph4 (rerun on the build with the faster Chrome path, the settle waits,
+# calls sent together, the blank-tab and date-field fixes, background tasks off, judged by a majority of 3; ph1 ran
+# before all of those; ph3 is a stopped partial rerun), Claude in Chrome from ph1 (not rerun; its runs, like pb's ph1
+# runs, were re-judged from their transcripts by the same majority-of-3 judge, so all three sets are judged alike).
+PUBLISHED_TAGS = ("pb=ph4", "cic=ph1")
+
+
+def tagged(r, tags):
+    """Whether run r is in TAGS: plain tags ("ph1") for every config, "config=tag" ("pb=ph3") for one config."""
+    per = dict(t.split("=", 1) for t in tags if "=" in t)
+    return r["tag"] == per[r["config"]] if r["config"] in per else r["tag"] in tags
+
+
+def balanced(suite, tags=PUBLISHED_TAGS):
     """The reported runs: pb and cic rows of TAGS minus EXCLUDED tasks, balanced so that per task each config
     contributes the same number of runs (its earliest); a partial extra rep on one side can't tilt the pooled rates,
     and the extra runs stay in the log. Returns (runs, number of unpaired runs left out). Also used by bench/chart.py."""
     sys.path.insert(0, HERE)
     from run import load
-    recs = [r for r in load(list(tags), suite) if r["config"] in ("pb", "cic")
+    names = sorted({t.split("=", 1)[-1] for t in tags})
+    recs = [r for r in load(names, suite) if r["config"] in ("pb", "cic") and tagged(r, tags)
             and r["task"] not in EXCLUDED.get(suite, ())]
     keep = []
     for t in sorted({r["task"] for r in recs}):
@@ -449,7 +463,7 @@ def paired(recs):
     return d, sum(d) / max(len(d), 1), boots[250], boots[9749], wins, losses, p
 
 
-def report(suite, tags=("ph1",)):
+def report(suite, tags=PUBLISHED_TAGS):
     """Markdown summary: per config pass rate (95% Wilson CI), mean rubric score (Odysseys), tokens, calls, secs,
     by level; then a per-task pass table (passes / runs)."""
     sys.path.insert(0, HERE)
@@ -498,7 +512,9 @@ def report(suite, tags=("ph1",)):
 
 def rejudge(suite, tag, first=None):
     """Re-judge every run of SUITE/TAG from its saved transcript with the current judge and rewrite its record in
-    bench/results (ok, score, judge_tokens); the old and new verdicts go to the private detail log."""
+    bench/results (ok, score, judge_tokens, judge_votes); the old and new verdicts go to the private detail log.
+    FIRST: only each config's first N runs of the tag, or "balanced": only the pb/cic runs balanced() reports. A run
+    judged once before keeps that verdict as ok_single (and score_single) when it is re-judged by majority."""
     sys.path.insert(0, HERE)
     import importlib
     import run as R
@@ -511,8 +527,12 @@ def rejudge(suite, tag, first=None):
         if d.get("suite") == suite and d.get("tag") == tag and "rid" in d:
             det.setdefault((d["config"], d["task"], d["time"]), d)
     todo, seen = [], {}
+    only = {(r["config"], r["task"], r["time"]) for r in balanced(suite, (tag,))[0]} if first == "balanced" else None
     for r in recs:  # optionally only each config's first N runs of the tag (e.g. the ones judged before a fix)
-        if r["tag"] == tag and (first is None or seen.get(r["config"], 0) < int(first)):
+        if only is not None:
+            if r["tag"] == tag and (r["config"], r["task"], r["time"]) in only:
+                todo.append(r)
+        elif r["tag"] == tag and (first is None or seen.get(r["config"], 0) < int(first)):
             seen[r["config"]] = seen.get(r["config"], 0) + 1
             todo.append(r)
 
@@ -540,6 +560,9 @@ def rejudge(suite, tag, first=None):
                                     judge_detail=n["jd"])) + "\n")
             print(f"{r['config']:3} {r['task']} {r['ok']!s:5} -> {n['ok']!s:5} score {r.get('score')} -> {n['score']}")
             r.setdefault("old_ok", r["ok"])  # the first verdict stays in the record
+            if n["votes"] is not None and "judge_votes" not in r:  # the single-call verdict this majority replaces
+                r.setdefault("ok_single", r["ok"])
+                r.setdefault("score_single", r.get("score"))
             r.update(ok=n["ok"], score=n["score"], judge_tokens=n["judge_tokens"], rejudged=True)
             if n["votes"] is not None:
                 r["judge_votes"] = n["votes"]
@@ -555,9 +578,9 @@ def rejudge(suite, tag, first=None):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["subsets"]:
         subsets(sys.argv[2])
-    elif sys.argv[1:2] == ["report"]:  # report SUITE [TAG,...]
-        report(sys.argv[2], tuple((sys.argv[3] if len(sys.argv) > 3 else "ph1").split(",")))
-    elif sys.argv[1:2] == ["rejudge-results"]:  # rejudge-results SUITE TAG [FIRST_N_PER_CONFIG]
+    elif sys.argv[1:2] == ["report"]:  # report SUITE [TAG|CONFIG=TAG,...]  (default: the published pb=ph4,cic=ph1)
+        report(sys.argv[2], tuple(sys.argv[3].split(",")) if len(sys.argv) > 3 else PUBLISHED_TAGS)
+    elif sys.argv[1:2] == ["rejudge-results"]:  # rejudge-results SUITE TAG [FIRST_N_PER_CONFIG|balanced]
         rejudge(sys.argv[2], sys.argv[3], *sys.argv[4:5])
     elif sys.argv[1:2] == ["rejudge"]:  # rejudge a saved transcript: rejudge SUITE TASK TRANSCRIPT
         sys.path.insert(0, HERE)

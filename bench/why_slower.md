@@ -128,3 +128,47 @@ Only the 23 runs pb failed in ph1 were rerun, one run each (old rows kept).
   over YouTube transcripts and NHTSA pages), and two pb runs shared one daemon, which runs commands one at a time.
   om2w session time is 101 s vs 142 s on the same tasks.
 - No tab losses, extension timeouts or daemon restarts showed up in any rerun transcript.
+
+## Full rerun on the current build (tag ph4, 2026-12-09)
+
+pb alone, same tasks and settings as ph1, in the user's Chrome. Online-Mind2Web 29 tasks × 2. Odysseys: 37 runs,
+not 41, because the bench's 95% weekly-usage guard stopped it before the 4 medium second runs; ph1 is compared on
+the same 37. Every run (ph4, and ph1 of both tools re-judged from transcripts) is judged by a majority of 3.
+
+| | pass | tokens/run (median) | calls | secs/run (median) | $/run |
+|---|---|---|---|---|---|
+| om2w pb ph1 | 52/58 = 90% | 367k (298k) | 10.8 | 79 (61) | 0.31 |
+| om2w pb ph4 | 53/58 = 91% | 327k (274k) | 10.4 | 61 (38) | 0.30 |
+| om2w cic ph1 | 50/58 = 86% | 532k (434k) | 20.3 | 62 (47) | 0.52 |
+| odysseys pb ph1 | 25/37 = 68% | 3.10M (2.50M) | 52.5 | 394 (322) | 1.51 |
+| odysseys pb ph4 | 23/37 = 62% | 2.92M (2.09M) | 47.8 | 279 (199) | 1.46 |
+| odysseys cic ph1 | 24/37 = 65% | 3.38M (2.22M) | 56.6 | 341 (222) | 1.83 |
+
+Session time split (`duration_ms` vs `duration_api_ms` in each run's result event; runs with no result left out):
+
+| | session | model | tools and the rest | fixed waits per run | "sent as a page event" per run |
+|---|---|---|---|---|---|
+| om2w pb ph1 | 74 s | 26 s | 48 s | 0.71 | 1.21 |
+| om2w pb ph4 | 46 s | 26 s | **20 s** | 0.05 | 0 |
+| om2w cic ph1 | 61 s | 42 s | 20 s | | |
+| odysseys pb ph1 | 394 s | 171 s | 223 s | 11.1 | 1.62 |
+| odysseys pb ph4 | 279 s | 153 s | **126 s** | 1.0 | 0 |
+| odysseys cic ph1 | 290 s | 194 s | 95 s | | |
+
+- **The time gap is closed.** The tool-time fixes (hidden-tab clicks as page events, settle waits replacing fixed
+  waits) cut pb's tool time by 58% on om2w and 43% on odysseys; model time didn't move on om2w and fell 10% on
+  odysseys. pb is now level with cic on om2w (61 s vs 62 s mean, 38 s vs 47 s median) and faster on odysseys
+  (279 s vs 341 s). Per task, time fell on 22/29 om2w tasks (sign test p = 0.008) and 26/30 odysseys tasks
+  (p < 0.001), so this is not noise.
+- **The median-token gap on odysseys is closed too**: median 2.50M → 2.09M, now below cic's 2.22M. Tokens fell on
+  21/30 tasks (p = 0.04), calls on 21/29 (p = 0.02). om2w −11% tokens is within noise (p = 0.27).
+- **Success didn't move.** ph4 − ph1, paired by task: om2w +1.7 pts (−6.9 to +12.1), odysseys −6.7 pts (−23 to +10,
+  p = 0.69). The odysseys dip is in hard tasks (10 → 8 of 16): 4 runs hit the 100-turn budget with no answer (3 in
+  ph1), one of them with every rubric item passed. Other new misses: an IMDb crawl of all 250 titles that ran into
+  the 15-minute limit, Akamai (uniqlo) and Amazon bot checks, and videos that never start in a background tab.
+- The extension in the user's Chrome was still 0.3.1 (the repo's background.js is 0.3.2), so these numbers are with
+  the daemon-side fixes only.
+- **Tab cleanup bug found by this run.** 18 tabs from ph4 runs were left in the group, owned by no session. With
+  commands side by side, another session's `sync` could list a tab before `open --new-tab` returned, so the opener
+  never claimed it and `close --all` skipped it. Fixed in chrome_bridge `cmd_open` (a tab `open` made is always
+  the opener's); `tests/test_extension.py` test_15 reproduces it (0 of 6 closed before the fix).

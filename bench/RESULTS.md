@@ -141,82 +141,117 @@ configs get identical treatment:
   by all runs. WebJudge judges only the action history, where official agents' answers appear as an action (Browser
   Use's "done" text). A Claude Code answer is plain text, so it goes in, in full, as the last action.
 - **Odysseys.** The final answer is the last step's response, in full.
-- **Votes.** The runs below were judged once each. Later runs are judged three times by the same judge on the same
-  input (each Odysseys rubric item too), the majority counts, and every verdict is kept in `judge_votes`.
+- **Votes.** Every verdict is the majority of three calls of the same judge on the same input (each Odysseys rubric
+  item too), and every vote is kept in `judge_votes`. Provenance Browser's runs were judged that way as they ran;
+  the older Claude in Chrome runs (and Provenance Browser's ph1 runs, for the comparison below) were judged once at
+  the time and re-judged by the same majority of three from their saved transcripts. The single-call verdict stays
+  in the record as `ok_single`.
 
 The agents are Claude Code with Claude Opus 5.5, as above. Both drive the same real Chrome: Provenance Browser
 through its extension, Claude in Chrome through its own. Both have WebFetch and WebSearch off, so the browser is
 the only way to the web. Each run starts at the task's start URL. Background tasks are off for both
 (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, Monitor disallowed): in headless `claude -p` a command the agent backgrounds
 before ending its turn can end the run with no answer, which cost both runs of one Provenance Browser task in a
-later, stopped rerun. The runs below predate the switch; background calls came up three times in them (2 pb, 1 cic)
-and each run still ended with an answer. Odysseys runs are capped at 100 agent turns and
+later, stopped rerun. Provenance Browser's runs below ran with them off; Claude in Chrome's predate the switch, and
+a background call came up once in them, in a run that still ended with an answer. Odysseys runs are capped at 100 agent turns and
 45 minutes (its paper uses a 100-step budget); Online-Mind2Web at 60 turns and 15 minutes. Pass rates come with
 95% Wilson intervals. The paired difference is per task (pb minus cic pass rate), with a task-level bootstrap CI
 and a sign test over tasks where the two differ.
 
 | benchmark | Provenance Browser | Claude in Chrome | paired difference (pb − cic) |
 |---|---|---|---|
-| Online-Mind2Web, 29 tasks × 2 runs | **54/58 = 93%** (84–97%) · 367k tokens · 10.8 calls · 79 s · $0.31 | **52/58 = 90%** (79–95%) · 532k · 20.3 calls · 62 s · $0.52 | +3.4 pts (−5.2 to +15.5), 2 tasks better vs 2 worse, p = 1.0 |
-| Odysseys, 30 tasks, 41 runs each | **28/41 = 68%** (53–80%) · rubric 0.87 · 2.95M tokens · 50.9 calls · 382 s · $1.45 | **27/41 = 66%** (51–78%) · rubric 0.81 · 3.20M · 55.3 calls · 325 s · $1.75 | −3.3 pts (−20 to +13), 4 tasks better vs 5 worse, p = 1.0 |
+| Online-Mind2Web, 29 tasks × 2 runs | **53/58 = 91%** (81–96%) · 327k tokens · 10.4 calls · 61 s · $0.30 | **50/58 = 86%** (75–93%) · 532k · 20.3 calls · 62 s · $0.52 | +5.2 pts (−8.6 to +20.7), 4 tasks better vs 3 worse, p = 1.0 |
+| Odysseys, 30 tasks, 37 runs each | **23/37 = 62%** (46–76%) · rubric 0.86 · 2.92M tokens · 47.8 calls · 279 s · $1.46 | **24/37 = 65%** (49–78%) · rubric 0.81 · 3.38M · 56.6 calls · 341 s · $1.83 | −11.7 pts (−33 to +8), 4 tasks better vs 7 worse, p = 0.55 |
 
-**Result: no measurable difference in success.** On both benchmarks the two tools land within a few points of
-each other, and every interval comfortably includes zero. Online-Mind2Web is within two runs (54 vs 52 of 58),
-Odysseys leans slightly toward Claude in Chrome. Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
+**Result: no measurable difference in success.** On both benchmarks the two tools land within a few runs of
+each other, and every interval includes zero. Online-Mind2Web is 53 vs 50 of 58; Odysseys is 23 vs 24 of 37 and
+leans toward Claude in Chrome on hard tasks (8 vs 12 of 16) and toward Provenance Browser on easy ones (12 vs 7 of
+14). Both Odysseys pass rates are above the paper's best perfect rate, 44.5%
 for Opus 4.6, but our subset is read-only and judged by a different model, so the numbers aren't comparable.
 
 What does differ is cost:
 
-- **Online-Mind2Web:** Provenance Browser used 1.4× fewer tokens and about half the tool calls, but was a little
-  slower.
-- **Odysseys:** close to even overall. Provenance Browser was cheaper on hard tasks (4.6M vs 5.8M tokens) but
-  dearer and slower on easy ones (1.6M vs 1.3M tokens, 231 s vs 141 s).
+- **Online-Mind2Web:** Provenance Browser used 1.6× fewer tokens and about half the tool calls, at the same time
+  per run (61 s vs 62 s; median 38 s vs 47 s).
+- **Odysseys:** 14% fewer tokens, 16% fewer calls, 18% less time and 20% less money per run. Hard tasks: 4.7M vs
+  5.8M tokens and 438 s vs 592 s; easy tasks level on tokens (1.26M vs 1.27M) and time (154 s vs 141 s).
 
 Where the misses came from:
 
 - **Claude in Chrome's site blocklist.** The extension refuses some sites outright ("This site is not allowed due to
   safety restrictions"): reddit.com, patreon.com and amazon.com here. That cost it 5 runs: one Online-Mind2Web task
   twice, two Odysseys tasks three times between them. Provenance Browser has no such list.
-- **The 100-turn budget.** It ended 3 of Provenance Browser's hard Odysseys runs and 2 of Claude in Chrome's.
+- **The 100-turn budget.** It ended 4 of Provenance Browser's hard Odysseys runs and 2 of Claude in Chrome's.
   Claude in Chrome often issues several tool calls in one turn, so it fits more calls into the same budget. A run
-  that hits the budget has no final answer and fails every rubric item.
+  that hits the budget has no final answer and fails, even when the judge passes every rubric item from the
+  trajectory (Provenance Browser's h-2ab5a542 did).
+- **Provenance Browser's other new misses.** An IMDb task (h-d02d2368) where the agent scripted a crawl of all
+  250 Top 250 titles and hit the 15-minute limit; Akamai's bot check on uniqlo.com (h-b7a9a6b5); Amazon's bot check
+  on Odysseys m-295f11f4; and videos that never start playing in a background agent tab (m-0eecee55, h-543918a5:
+  the rubric wants the video played).
 - **A removed task.** Online-Mind2Web m-8ae51035 (shared student rooms in Melbourne on student.com) is out of the
   pool for both tools: the site dropped Australia, so it can't be solved as written. Its runs stay in the log.
 - **Everything else.** Partial deliverables the rubric doesn't accept: a candidate list the final answer never
   showed, a product page never opened, a video never played. Bot walls and 403s (sierra.com) hit both tools alike.
 
+### This build vs the first run (Provenance Browser, ph4 vs ph1)
+
+The first public hard run (`ph1`) was on the build before the faster click path in the user's Chrome, the
+content-settle waits, calls sent together, the blank-tab and date-field fixes and the trimmed SKILL.md. `ph4` reruns
+Provenance Browser alone on the current build, same tasks and settings, and all three sets are judged by the same
+majority of three (ph1 re-judged from transcripts). Odysseys is compared on the 37 runs both have.
+
+| | pass | tokens per run (median) | calls | time per run (median) | $ per run |
+|---|---|---|---|---|---|
+| Online-Mind2Web ph1 | 52/58 = 90% | 367k (298k) | 10.8 | 79 s (61 s) | $0.31 |
+| Online-Mind2Web ph4 | 53/58 = 91% | 327k (274k) | 10.4 | 61 s (38 s) | $0.30 |
+| Odysseys ph1 | 25/37 = 68% · rubric 0.86 | 3.10M (2.50M) | 52.5 | 394 s (322 s) | $1.51 |
+| Odysseys ph4 | 23/37 = 62% · rubric 0.86 | 2.92M (2.09M) | 47.8 | 279 s (199 s) | $1.46 |
+
+- **Success: no change.** Paired by task, ph4 − ph1 is +1.7 pts on Online-Mind2Web (−6.9 to +12.1; 2 tasks
+  better, 2 worse) and −6.7 pts on Odysseys (−23 to +10; 2 better, 4 worse, p = 0.69). The Odysseys drop is in
+  hard tasks (10 → 8 of 16), where 4 runs hit the 100-turn budget against 3 before; the rubric score didn't move.
+- **Time: a real drop.** Per-task mean time fell on 22 of 29 Online-Mind2Web tasks (sign test p = 0.008; median
+  ratio 0.57) and on 26 of 30 Odysseys tasks (p < 0.001; median ratio 0.75). Provenance Browser is now level with
+  Claude in Chrome on Online-Mind2Web (61 s vs 62 s) and faster on Odysseys (279 s vs 341 s).
+- **Tokens and calls: smaller drops.** Odysseys used fewer tokens on 21 of 30 tasks (p = 0.04, median ratio 0.86)
+  and fewer calls on 21 of 29 (p = 0.02); Online-Mind2Web's −11% tokens and −4% calls are within noise (18 vs 11
+  tasks lower, p = 0.27).
+- The extension in the user's Chrome was still 0.3.1 for these runs (the repo has 0.3.2's background.js); the
+  daemon side of the blank-tab fix covered it.
+
 ### By level, and how the runs were counted
 
 | om2w | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 58 | 54/58 = 93% | 84%-97% | 0.93 | 367,140 | 10.8 | 79 |
-| pb easy | 16 | 16/16 = 100% | 81%-100% | 1.00 | 199,554 | 6.2 | 41 |
-| pb medium | 26 | 23/26 = 88% | 71%-96% | 0.88 | 387,748 | 11.3 | 104 |
-| pb hard | 16 | 15/16 = 94% | 72%-99% | 0.94 | 501,238 | 14.5 | 77 |
-| cic all | 58 | 52/58 = 90% | 79%-95% | 0.90 | 531,702 | 20.3 | 62 |
+| pb all | 58 | 53/58 = 91% | 81%-96% | 0.91 | 327,299 | 10.4 | 61 |
+| pb easy | 16 | 16/16 = 100% | 81%-100% | 1.00 | 170,897 | 5.3 | 23 |
+| pb medium | 26 | 23/26 = 88% | 71%-96% | 0.88 | 345,247 | 10.5 | 51 |
+| pb hard | 16 | 14/16 = 88% | 64%-97% | 0.88 | 454,534 | 15.3 | 116 |
+| cic all | 58 | 50/58 = 86% | 75%-93% | 0.86 | 531,702 | 20.3 | 62 |
 | cic easy | 16 | 12/16 = 75% | 51%-90% | 0.75 | 456,036 | 16.7 | 50 |
 | cic medium | 26 | 24/26 = 92% | 76%-98% | 0.92 | 505,734 | 20.5 | 56 |
-| cic hard | 16 | 16/16 = 100% | 81%-100% | 1.00 | 649,567 | 23.6 | 83 |
+| cic hard | 16 | 14/16 = 88% | 64%-97% | 0.88 | 649,567 | 23.6 | 83 |
 
 | odysseys | runs | pass | 95% CI | rubric score | tokens | tool calls | secs |
 |---|---|---|---|---|---|---|---|
-| pb all | 41 | 28/41 = 68% | 53%-80% | 0.87 | 2,951,431 | 50.9 | 382 |
-| pb easy | 14 | 12/14 = 86% | 60%-96% | 0.96 | 1,566,351 | 34.2 | 231 |
-| pb medium | 11 | 7/11 = 64% | 35%-85% | 0.89 | 2,345,751 | 46.6 | 330 |
-| pb hard | 16 | 9/16 = 56% | 33%-77% | 0.77 | 4,579,781 | 68.5 | 549 |
-| cic all | 41 | 27/41 = 66% | 51%-78% | 0.81 | 3,204,475 | 55.3 | 325 |
+| pb all | 37 | 23/37 = 62% | 46%-76% | 0.86 | 2,918,842 | 47.8 | 279 |
+| pb easy | 14 | 12/14 = 86% | 60%-96% | 0.96 | 1,260,332 | 28.4 | 154 |
+| pb medium | 7 | 3/7 = 43% | 16%-75% | 0.82 | 2,081,980 | 38.7 | 165 |
+| pb hard | 16 | 8/16 = 50% | 28%-72% | 0.78 | 4,736,166 | 68.8 | 438 |
+| cic all | 37 | 24/37 = 65% | 49%-78% | 0.81 | 3,380,762 | 56.6 | 341 |
 | cic easy | 14 | 7/14 = 50% | 27%-73% | 0.73 | 1,271,824 | 38.6 | 141 |
-| cic medium | 11 | 8/11 = 73% | 43%-90% | 0.86 | 1,834,655 | 45.5 | 170 |
+| cic medium | 7 | 5/7 = 71% | 36%-92% | 0.88 | 1,983,703 | 47.0 | 167 |
 | cic hard | 16 | 12/16 = 75% | 51%-90% | 0.84 | 5,837,296 | 76.7 | 592 |
 
-Online-Mind2Web: 2 runs of every task per tool (116 runs; m-8ae51035 is left out, see above). Its judge gives
-pass/fail only, so the "rubric score" column is the pass rate. Odysseys: 1 run of all 30 tasks per tool, plus a
-second run of 11 easy and medium tasks for both, because the weekly usage cap stopped the second pass. Seven more
-second runs, each for only one of the tools, are in the log but left out of the table, so every task has as many
-runs per tool on both sides. Two runs spanned a 9-hour system sleep when the Mac ran out of battery mid-run. They
-are tagged `ph1-slept` and left out. The Provenance Browser one was rerun; the Claude in Chrome one was an unpaired
-second run and was dropped.
-
+Provenance Browser's runs are tagged `ph4` (this build), Claude in Chrome's `ph1` (not rerun). Online-Mind2Web: 2
+runs of every task per tool (m-8ae51035 is left out, see above). One Provenance Browser run (IMDb h-d02d2368) hit
+the 15-minute limit; its tokens weren't reported, so they count as 0 in the means. Its judge gives pass/fail only,
+so the "rubric score" column is the pass rate. Odysseys: 1 run of all 30 tasks per tool, plus a second run of the 7
+easy tasks. ph4 meant to repeat ph1's 41-run layout (also second runs of 4 medium tasks), but the bench's weekly
+usage guard (`BENCH_STOP_WEEK_PCT=95`) stopped it after 37 runs, so Claude in Chrome's table takes the same 37 (its
+earliest run per task); its other 11 runs stay in the log. Two ph1 runs spanned a 9-hour system sleep and are tagged
+`ph1-slept`; neither is in any table.
 
 ### Per task (passes / runs; Odysseys also lists each run's rubric score)
 
@@ -238,20 +273,20 @@ Online-Mind2Web:
 | m-3adeea76 | 2/2 | 2/2 |
 | m-4639a54f | 2/2 | 2/2 |
 | m-60cbbbd5 | 2/2 | 2/2 |
-| m-6174e5dd | 0/2 | 0/2 |
+| m-6174e5dd | 1/2 | 0/2 |
 | m-62c8d970 | 2/2 | 2/2 |
-| m-64b76158 | 1/2 | 2/2 |
+| m-64b76158 | 0/2 | 2/2 |
 | m-6b2cfae0 | 2/2 | 2/2 |
 | m-b1ce968a | 2/2 | 2/2 |
 | m-ba2a469a | 2/2 | 2/2 |
 | m-c7c07ec1 | 2/2 | 2/2 |
 | h-1c3b747a | 2/2 | 2/2 |
-| h-a13e4231 | 2/2 | 2/2 |
-| h-b7a9a6b5 | 2/2 | 2/2 |
-| h-d02d2368 | 2/2 | 2/2 |
+| h-a13e4231 | 2/2 | 0/2 |
+| h-b7a9a6b5 | 1/2 | 2/2 |
+| h-d02d2368 | 1/2 | 2/2 |
 | h-d4fb78b7 | 2/2 | 2/2 |
 | h-f158345f | 2/2 | 2/2 |
-| h-f2be37a9 | 1/2 | 2/2 |
+| h-f2be37a9 | 2/2 | 2/2 |
 | h-f707d765 | 2/2 | 2/2 |
 
 m-8ae51035 is removed (student.com dropped Australia, so the task has no answer on the live site).
@@ -267,29 +302,29 @@ Odysseys:
 | e-c8d7c613 | 2/2 | 2/2 | 1.00 1.00 | 1.00 1.00 |
 | e-f979f723 | 0/2 | 0/2 | 0.75 0.75 | 0.75 0.75 |
 | e-fbcfa176 | 2/2 | 0/2 | 1.00 1.00 | 0.00 0.00 |
-| m-0eecee55 | 1/2 | 2/2 | 0.80 1.00 | 1.00 1.00 |
-| m-295f11f4 | 1/2 | 0/2 | 0.43 1.00 | 0.29 0.29 |
+| m-0eecee55 | 0/1 | 1/1 | 0.80 | 1.00 |
+| m-295f11f4 | 0/1 | 0/1 | 0.43 | 0.29 |
 | m-44f1e021 | 0/1 | 0/1 | 0.71 | 0.86 |
 | m-78ddd1aa | 1/1 | 1/1 | 1.00 | 1.00 |
 | m-e1aca0ae | 1/1 | 1/1 | 1.00 | 1.00 |
-| m-e20742e2 | 1/2 | 2/2 | 0.86 1.00 | 1.00 1.00 |
-| m-ec290c1a | 2/2 | 2/2 | 1.00 1.00 | 1.00 1.00 |
-| h-03328a94 | 0/1 | 1/1 | 0.86 | 1.00 |
+| m-e20742e2 | 1/1 | 1/1 | 1.00 | 1.00 |
+| m-ec290c1a | 0/1 | 1/1 | 0.80 | 1.00 |
+| h-03328a94 | 0/1 | 1/1 | 0.71 | 1.00 |
 | h-1f90184f | 0/1 | 1/1 | 0.00 | 1.00 |
 | h-24705fdf | 1/1 | 1/1 | 1.00 | 1.00 |
-| h-2ab5a542 | 1/1 | 1/1 | 1.00 | 1.00 |
+| h-2ab5a542 | 0/1 | 1/1 | 1.00 | 1.00 |
 | h-304ff89d | 0/1 | 0/1 | 0.17 | 0.00 |
 | h-341d7a70 | 1/1 | 1/1 | 1.00 | 1.00 |
 | h-4f1f7320 | 1/1 | 1/1 | 1.00 | 1.00 |
-| h-543918a5 | 0/1 | 0/1 | 0.50 | 0.83 |
-| h-54fdb612 | 0/1 | 0/1 | 0.29 | 0.14 |
-| h-8e358ff1 | 0/1 | 0/1 | 0.67 | 0.50 |
+| h-543918a5 | 0/1 | 0/1 | 0.83 | 0.83 |
+| h-54fdb612 | 1/1 | 0/1 | 1.00 | 0.14 |
+| h-8e358ff1 | 0/1 | 0/1 | 0.00 | 0.50 |
 | h-a5a6aae5 | 1/1 | 1/1 | 1.00 | 1.00 |
 | h-a5d88b69 | 1/1 | 1/1 | 1.00 | 1.00 |
 | h-a89f1d8d | 0/1 | 1/1 | 0.86 | 1.00 |
 | h-a931f7ba | 1/1 | 1/1 | 1.00 | 1.00 |
 | h-adc644f3 | 1/1 | 1/1 | 1.00 | 1.00 |
-| h-fe1a5127 | 1/1 | 1/1 | 1.00 | 1.00 |
+| h-fe1a5127 | 0/1 | 1/1 | 0.83 | 1.00 |
 
 
 **Judge reliability.** The first Odysseys pass clipped the agent's final answer to 1,500 characters in the judge
@@ -307,12 +342,19 @@ verdicts flipped: Provenance Browser 4 to pass; Claude in Chrome 8 to pass, 1 to
 Browser runs flipped to pass. Each re-judged row in [results/om2w_runs.jsonl](results/om2w_runs.jsonl) keeps its first verdict as
 `old_ok`.
 
-Usage: these runs took the 7-day Claude window from 27% to 44%. That is about 17% (other jobs on the account ran at
-the same time, so it is an upper bound), mostly the agents themselves. The judge averaged 12k Sonnet tokens per
-Online-Mind2Web run and 245k per Odysseys run.
+**Majority of three.** Every run in the tables is now judged by a majority of three calls. Re-judging ph1 that way
+(`python3 bench/public_hard.py rejudge-results om2w ph1 balanced`, then `odysseys`) flipped 6 of 116
+Online-Mind2Web verdicts: h-a13e4231 failed in all four ph1 runs (both tools), one Provenance Browser m-64b76158 run
+to fail, one m-6174e5dd run to pass, so Provenance Browser 54 → 52 and Claude in Chrome 52 → 50 of 58. On Odysseys
+1 of 82 flipped (Provenance Browser h-03328a94 to pass: 28 → 29 of 41; Claude in Chrome stays 27 of 41). The three
+calls split on 2 to 3 of 58 Online-Mind2Web verdicts per set and on 3 to 7 of 205 Odysseys rubric items.
+
+Usage: the first runs took the 7-day Claude window from 27% to 44% (both tools). ph4 (Provenance Browser only, plus
+the ph1 re-judge) took it from 75% to 95%; other jobs on the account ran at the same time, so both are upper
+bounds. With three votes, the judge averaged 34k Sonnet tokens per Online-Mind2Web run and 720k per Odysseys run.
 
 `python3 bench/run.py run --suite om2w --configs pb,cic --reps 2 --tag T` (or `--suite odysseys`); then
-`python3 bench/public_hard.py report om2w T`. Needs `PB_CHROME_HOME` pointing at the daemon the extension is
+`python3 bench/public_hard.py report om2w pb=T,cic=T` (default: the published `pb=ph4,cic=ph1`). Needs `PB_CHROME_HOME` pointing at the daemon the extension is
 connected to. `python3 bench/public_hard.py subsets SRC` rebuilds the subsets from the two task files;
 `python3 bench/chart_public_hard.py` redraws the graphic from bench/results.
 

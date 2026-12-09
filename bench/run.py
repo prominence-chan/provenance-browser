@@ -86,8 +86,8 @@ PUBLISHED = {
     "webvoyager": {"pb": ("chrome-wv", {}), "cic": ("base-wv", {}), "pbx": ("chrome-wv", {}),
                    "cxc": ("base-webvoyager", {})},
     "cap": {c: ("base-cap", {}) for c in CFGS},
-    "om2w": {"pb": ("ph1", {}), "cic": ("ph1", {})},
-    "odysseys": {"pb": ("ph1", {}), "cic": ("ph1", {})},
+    "om2w": {"pb": ("ph4", {}), "cic": ("ph1", {})},  # bench/public_hard.py PUBLISHED_TAGS
+    "odysseys": {"pb": ("ph4", {}), "cic": ("ph1", {})},
 }
 
 

@@ -353,6 +353,24 @@ class ChromeExtension(unittest.TestCase):
         self.assertEqual(json.loads(self.b("eval", "[d0.value, d1.value, d2.value]")),
                          ["05/01/2027", "05/31/2027", "12/08/2026"])
 
+    def test_15_new_tab_stays_its_openers_while_another_session_lists_tabs(self):
+        """With commands side by side, another session's `tabs` can see a new tab before `open --new-tab` returns;
+        the tab is still the opener's, so its `close --all` closes it (the ph4 bench runs left 18 tabs behind)."""
+        stop = threading.Event()
+
+        def lister():
+            while not stop.is_set():
+                self.b("--session", "pb-other", "tabs", ok=False)
+        th = threading.Thread(target=lister)
+        th.start()
+        try:
+            for i in range(6):
+                self.b("--session", "pb-opener", "open", f"{self.base}/second.html?o={i}", "--new-tab", "--no-snap")
+        finally:
+            stop.set()
+            th.join()
+        self.assertIn("closed 6 tab(s)", self.b("--session", "pb-opener", "close", "--all"))
+
 def ws_frame(obj):
     """A masked client->server websocket text frame."""
     data = json.dumps(obj).encode()

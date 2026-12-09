@@ -573,14 +573,17 @@ class ChromeTarget(Target):
             raise UserError(f"refused in the user's Chrome: {clip(url, 80)} (only http(s) pages)")
         new = opts.get("new-tab") or opts.get("new_tab")
         pid = None if new else self.pid_for(opts, need=False)
+        made = bool(new or pid is None)  # the extension makes a new tab: this session's, whoever saw it first
         load = max(10.0, float(opts.get("timeout") or 0))  # past that, a page still pulling ads is shown as it is
-        t = self.ext("open", timeout=load + 15, url=url, newTab=bool(new or pid is None),
+        t = self.ext("open", timeout=load + 15, url=url, newTab=made,
                      tabId=self.cid(pid) if pid else None, extra={"timeout": int(load * 1000)})
         fresh = t["id"] not in self.ids
         pid = self._pid(t["id"])
         self.hold(pid)
         self.urls[pid] = t["url"]
-        if fresh or pid not in self.owner and pid in self.new_tabs:
+        # not just `fresh`: with commands side by side, another session's sync can list the new tab before this
+        # returns, and a tab nobody claims is left behind by `close --all` (18 of the ph4 bench runs' tabs)
+        if made and not self.mine(pid) or fresh or pid not in self.owner and pid in self.new_tabs:
             self.claim(pid)
         self.set_current(pid)
         if url == "about:blank":
