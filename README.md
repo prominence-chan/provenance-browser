@@ -106,7 +106,7 @@ Head-to-head against Claude in Chrome (Opus 5.5) and Codex in Chrome (GPT-6.2-So
 | WebVoyager (6 tasks, live) | 18/18 · 156k · 26 s | 18/18 · 391k · 62 s | **2.5×** | 18/18 · 130k · 35 s | 18/18 · 327k · 30 s | **2.5×** |
 | Realistic tasks (10, private) | 30/30 · 278k · 48 s | 30/30 · 716k · 99 s | **2.6×** | 28/30 · 151k · 25 s | 29/30 · 401k · 37 s | **2.7×** |
 
-Full breakdown, methodology, and per-task tables: [bench/RESULTS.md](bench/RESULTS.md).
+Full breakdown, methodology, and per-task tables: [bench/RESULTS.md](https://github.com/yufanwang07/provenance-browser/blob/benchmarks/bench/RESULTS.md) (all benchmark scripts and raw logs live on the [`benchmarks`](https://github.com/yufanwang07/provenance-browser/tree/benchmarks) branch).
 
 ## Logins & safety
 
@@ -135,7 +135,6 @@ All environment variables are prefixed `PROVENANCE_BROWSER_`:
 pip install -e ".[dev]" && playwright install chromium
 python3 -m unittest tests.test_unit tests.test_daemon tests.test_mcp   # fast
 python3 -m unittest tests.test_e2e tests.test_extension                # real browser + extension
-python3 bench/run.py table --suite hard                                # published results
 ```
 
 MIT.

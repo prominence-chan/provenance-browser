@@ -20,7 +20,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
       - run: python -m playwright install --with-deps chromium
-      - run: python -m pyflakes src tests bench
+      - run: python -m pyflakes src tests
       - run: python -m unittest -v tests.test_unit tests.test_daemon tests.test_mcp
 
   build:
