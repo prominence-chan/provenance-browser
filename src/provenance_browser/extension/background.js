@@ -390,7 +390,10 @@ async function releaseAll() {
 }
 function pauseNow(why) {
   releaseAll();
-  if (ws) { try { ws.send(JSON.stringify({type: 'stopped', why})); } catch (e) {} try { ws.close(); } catch (e) {} }
+  if (ws) {
+    if (ws.readyState === WebSocket.OPEN) { try { ws.send(JSON.stringify({type: 'stopped', why})); } catch (e) {} }
+    try { ws.close(); } catch (e) {}
+  }
   setState('paused', why);
 }
 
@@ -445,7 +448,7 @@ async function onMessage(sock, token, cnonce, raw) {
       res.events = {newTabs: events.newTabs.splice(0), downloads: events.downloads.splice(0), newTabOpeners: events.openers};
       events.openers = {};
     }
-    try { sock.send(JSON.stringify(res)); } catch (e) {}
+    if (sock.readyState === WebSocket.OPEN) { try { sock.send(JSON.stringify(res)); } catch (e) {} }
   }
 }
 

@@ -75,10 +75,10 @@ def svg(rows):
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" {f}>',
          f'<rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="12" fill="#ffffff" stroke="#e3e6eb"/>',
          icon_tag(28, 22, 44),
-         f'<text x="84" y="38" font-size="17" font-weight="600" fill="{INK}">Public hard benchmarks: Provenance Browser '
+         f'<text x="84" y="38" font-size="17" font-weight="600" fill="{INK}">Public benchmarks: Provenance Browser '
          'vs Claude in Chrome</text>',
-         f'<text x="84" y="60" font-size="12.5" fill="{MUTED}">Claude Code (Opus 5.5), same Chrome, '
-         'public benchmark subsets. Per-run averages; run counts are per tool.</text>']
+         f'<text x="84" y="60" font-size="12.5" fill="{MUTED}">Claude Code (Opus 5.5), same Chrome. '
+         'Averages per run.</text>']
     lx = 84
     for c in ("pb", "cic"):
         o.append(f'<rect x="{lx}" y="83" width="12" height="12" rx="2" fill="{COLORS[c]}"/>')
@@ -133,8 +133,8 @@ def svg(rows):
                  f'{wins} tasks better, {losses} worse · sign test p = {p:.2f}</text>')
         y += rh
     o.append(f'<line x1="28" y1="{y}" x2="{W - 28}" y2="{y}" stroke="{RULE}"/>')
-    notes = ("Online-Mind2Web &amp; Odysseys: live web, judged on Sonnet 5.5 (majority of 3). WebGames: local, scored by password.",
-             "Bars are scaled per benchmark; timeouts and turn-capped runs count in pass rate but are omitted from averages.")
+    notes = ("Online-Mind2Web &amp; Odysseys: live web (Sonnet 5.5 judge, majority of 3). WebGames: local.",
+             "Timeouts and turn-capped runs count in pass rate, excluded from averages.")
     for i, t in enumerate(notes):
         o.append(f'<text x="28" y="{y + 24 + i * 17}" font-size="11.5" fill="{MUTED}">{t}</text>')
     o.append("</svg>")

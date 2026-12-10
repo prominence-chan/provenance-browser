@@ -36,12 +36,9 @@ def svg(rows):
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" {f}>',
          f'<rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="12" fill="#ffffff" stroke="#e3e6eb"/>',
          icon_tag(28, 22, 44),
-         f'<text x="84" y="38" font-size="17" font-weight="600" fill="{INK}">agent-browser-benchmark: Provenance '
-         'Browser vs every harness</text>',
-         f'<text x="84" y="60" font-size="12.5" fill="{MUTED}">Claude Code with Claude Opus 5.5 (medium), 35 local '
-         'fixture tasks: 20 probes, 8 realistic tasks, 5 bug hunts,</text>',
-         f'<text x="84" y="77" font-size="12.5" fill="{MUTED}">a baseline; 3 to 5 runs each. Checked against what the '
-         'fixture server received.</text>']
+         f'<text x="84" y="38" font-size="17" font-weight="600" fill="{INK}">agent-browser-benchmark</text>',
+         f'<text x="84" y="60" font-size="12.5" fill="{MUTED}">Claude Code (Opus 5.5), 35 local tasks, '
+         '125 runs per harness.</text>']
     head = f'font-size="11.5" font-weight="600" fill="{MUTED}" letter-spacing=".04em"'
     o += [f'<text x="{xn}" y="{top - 12}" {head}>HARNESS</text>',
           f'<text x="{xp}" y="{top - 12}" {head}>RUNS PASSED (95% CI)</text>',
@@ -84,10 +81,7 @@ def svg(rows):
         y += step
     y += 18
     o.append(f'<line x1="28" y1="{y}" x2="{W - 28}" y2="{y}" stroke="{RULE}"/>')
-    notes = ("The five other rows are the benchmark author’s published runs (Claude Code 2.1.285, Sep 2026); "
-             "Provenance Browser ran in the same harness.",
-             "Print-media and request-body probes (k1-print, k1-network) are left out for every harness; probe solid = "
-             "2 of 3 runs passed.")
+    notes = ("Other harnesses from the author’s published runs; k1-print and k1-network excluded for all.",)
     for i, t in enumerate(notes):
         o.append(f'<text x="28" y="{y + 22 + i * 17}" font-size="11.5" fill="{MUTED}">{t}</text>')
     o.append("</svg>")

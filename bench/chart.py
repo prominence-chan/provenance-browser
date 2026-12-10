@@ -73,8 +73,8 @@ def svg(suites):
          icon_tag(28, 22, 44),
          '<text x="84" y="38" font-size="17" font-weight="600" fill="#1d2330">Provenance Browser vs Claude in Chrome '
          'and Codex in Chrome</text>',
-         '<text x="84" y="60" font-size="12.5" fill="#6b7280">Each pair runs one model on the same tasks (Claude Code, '
-         'Codex CLI at medium reasoning). Per-run averages; labels: runs passed.</text>']
+         '<text x="84" y="60" font-size="12.5" fill="#6b7280">Claude Opus 5.5 (Claude Code) &amp; '
+         'GPT-6.2-Sol (Codex CLI). Averages per run.</text>']
     lx = 84
     for model, a, b in PAIRS:
         o.append(f'<text x="{lx}" y="{94}" font-size="12.5" font-weight="600" fill="#1d2330">{model}:</text>')

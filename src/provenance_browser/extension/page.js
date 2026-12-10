@@ -550,8 +550,9 @@
                clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerType: 'mouse', isPrimary: true};
     for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
       el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, o) : new MouseEvent(t, o));
+    const doClick = () => { if (typeof el.click === 'function') el.click(); else el.dispatchEvent(new MouseEvent('click', o)); };
     if (a.right) el.dispatchEvent(new MouseEvent('contextmenu', o));
-    else { el.click(); if (a.double) { el.click(); el.dispatchEvent(new MouseEvent('dblclick', o)); } }
+    else { doClick(); if (a.double) { doClick(); el.dispatchEvent(new MouseEvent('dblclick', o)); } }
     return true;
   };
 
