@@ -15,22 +15,35 @@ sys.path.insert(0, HERE)
 from chart import CIC, PB, icon_tag  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(HERE), ".github", "assets", "benchmarks-public-hard.svg")
-BENCHES = (("om2w", "Online-Mind2Web"), ("odysseys", "Odysseys"))
+BENCHES = (("om2w", "Online-Mind2Web"), ("odysseys", "Odysseys"), ("webgames", "WebGames"))
 COLORS = {"pb": PB, "cic": CIC}
 NAMES = {"pb": "Provenance Browser", "cic": "Claude in Chrome"}
 INK, MUTED, RULE = "#1d2330", "#6b7280", "#eef0f3"
 SLEPT = 2700 + 600  # same cut as public_hard.secs(): a clock that ran through a system sleep isn't wall time
 
 
+def webgames_recs():
+    import json
+    path = os.path.join(HERE, "results", "webgames_pilot_runs.jsonl")
+    wanted = {("pb", "pb2"), ("cic", "cic1")}
+    return [r for r in (json.loads(l) for l in open(path) if l.strip()) if (r["config"], r["tag"]) in wanted]
+
+
 def stats(suite):
     import public_hard as ph
     from run import wilson
-    recs, _ = ph.balanced(suite)
+    if suite == "webgames":
+        recs = webgames_recs()
+        cost_fn = lambda rs: [r for r in rs if not r.get("timed_out") and r["secs"] <= 600 + 600
+                              and not (r.get("tool_calls", 0) >= 60 and not r.get("ok"))]
+    else:
+        recs, _ = ph.balanced(suite)
+        cost_fn = lambda rs: ph.cost_runs(suite, rs)
     out = {}
     for c in ("pb", "cic"):
         rs = [r for r in recs if r["config"] == c]
         n, k = len(rs), sum(r["ok"] for r in rs)
-        cr = ph.cost_runs(suite, rs)
+        cr = cost_fn(rs)
         cn = max(len(cr), 1)
         out[c] = dict(k=k, n=n, ci=wilson(k, n), tokens=sum(r["tokens"] for r in cr) / cn,
                       cost=sum(r.get("cost", 0) for r in cr) / cn, secs=sum(r["secs"] for r in cr) / cn)
@@ -64,8 +77,8 @@ def svg(rows):
          icon_tag(28, 22, 44),
          f'<text x="84" y="38" font-size="17" font-weight="600" fill="{INK}">Public hard benchmarks: Provenance Browser '
          'vs Claude in Chrome</text>',
-         f'<text x="84" y="60" font-size="12.5" fill="{MUTED}">Claude Code with Claude Opus 5.5, same real Chrome, '
-         'read-only live-web subsets. Per-run averages; run counts are per tool.</text>']
+         f'<text x="84" y="60" font-size="12.5" fill="{MUTED}">Claude Code (Opus 5.5), same Chrome, '
+         'public benchmark subsets. Per-run averages; run counts are per tool.</text>']
     lx = 84
     for c in ("pb", "cic"):
         o.append(f'<rect x="{lx}" y="83" width="12" height="12" rx="2" fill="{COLORS[c]}"/>')
@@ -81,7 +94,8 @@ def svg(rows):
         d = s["cfg"]
         o.append(f'<line x1="28" y1="{y}" x2="{W - 28}" y2="{y}" stroke="{RULE}"/>')
         o.append(f'<text x="28" y="{y + 32}" font-size="14" font-weight="600" fill="{INK}">{name}</text>')
-        sub = (f'{s["tasks"]} tasks × {s["runs"] // s["tasks"]} runs' if s["runs"] == s["tasks"] * (s["runs"] // s["tasks"])
+        sub = (f'{s["tasks"]} tasks × 1 run' if s["runs"] == s["tasks"]
+               else f'{s["tasks"]} tasks × {s["runs"] // s["tasks"]} runs' if s["runs"] == s["tasks"] * (s["runs"] // s["tasks"])
                else f'{s["tasks"]} tasks, {s["runs"]} runs')
         o.append(f'<text x="28" y="{y + 51}" font-size="12" fill="{MUTED}">{sub}</text>')
         if s["twice"] and s["runs"] != s["tasks"] * 2:
@@ -119,11 +133,8 @@ def svg(rows):
                  f'{wins} tasks better, {losses} worse · sign test p = {p:.2f}</text>')
         y += rh
     o.append(f'<line x1="28" y1="{y}" x2="{W - 28}" y2="{y}" stroke="{RULE}"/>')
-    notes = ("Odysseys pass = every rubric item passes (the paper’s “perfect”). Judged with each benchmark’s own "
-             "prompt on Claude Sonnet 5.5, majority of 3.",
-             "Tokens, $ and time bars are scaled within each benchmark." + (
-                 " Both paired intervals include zero: no measurable difference in success."
-                 if all(s["diff"][1] <= 0 <= s["diff"][2] for _, s in rows) else ""))
+    notes = ("Online-Mind2Web &amp; Odysseys: live web, judged on Sonnet 5.5 (majority of 3). WebGames: local, scored by password.",
+             "Bars are scaled per benchmark; timeouts and turn-capped runs count in pass rate but are omitted from averages.")
     for i, t in enumerate(notes):
         o.append(f'<text x="28" y="{y + 24 + i * 17}" font-size="11.5" fill="{MUTED}">{t}</text>')
     o.append("</svg>")
